@@ -3,6 +3,7 @@ import { computeChannel, runDirectSession, watchTransaction } from '@flop-labs/s
 import { decodeAddress } from '@polkadot/util-crypto';
 import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
+import { minerDirectory } from './miner-directory.mjs';
 
 const sessionSeconds = 1200;
 const same = computeChannel.sameSessionAccount;
@@ -18,16 +19,16 @@ function minerEndpoint(value) {
   return url.origin;
 }
 
-export async function discoverMiner(input) {
+export async function discoverMiner(input, listing) {
   const endpoint = minerEndpoint(input.endpoint);
-  if (input.miner && input.model) return input;
+  if (!listing && input.miner && input.model) return input;
   try {
     const api = await chain();
     await computeChannel.ready();
     const runtime = await computeChannel.createLongSessionRuntime({ api, endpoint, turnTimeoutSeconds: 60 });
     const [signed] = await runtime.requestOffer();
     const offer = signed?.offer;
-    if (!offer || offer.forward || offer.expiry <= await runtime.finalizedBlock() ||
+    if (!offer || offer.forward || (listing && hex(offer.modelHash) !== listing.modelHash) || offer.expiry <= await runtime.finalizedBlock() ||
         !computeChannel.verify(decodeAddress(offer.miner), computeChannel.sessionOfferMessage(runtime.genesisHash, offer), signed.minerSignature)) throw Error();
     const r = await fetch(profile.gateway + '/v1/models', { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw Error();
@@ -36,7 +37,15 @@ export async function discoverMiner(input) {
     if (matches.length !== 1 || (input.model && input.model !== matches[0].id) ||
         (input.miner && !same(input.miner, offer.miner))) throw Error();
     return { ...input, miner: offer.miner, model: matches[0].id };
-  } catch { throw new Refusal('Не вдалося автоматично визначити майнера й модель. Відкрийте ручне введення та вкажіть дані від оператора.'); }
+  } catch { throw new Refusal(listing ? 'Майнер не підтвердив актуальну пропозицію для цієї моделі. Оновіть список або виберіть іншого майнера.' :
+    'Не вдалося автоматично визначити майнера й модель. Відкрийте ручне введення та вкажіть дані від оператора.'); }
+}
+
+export async function resolveTask(input, address, directory = minerDirectory, discover = discoverMiner) {
+  if (!input.directoryId) return directInput(await discover(input), address);
+  const row = await directory.select(input.directoryId, input.cap);
+  const task = await discover({ prompt: input.prompt, cap: input.cap, miner: row.miner, model: row.model, endpoint: row.endpoint }, row);
+  return { ...directInput(task, address), directoryId: row.id, modelHash: row.modelHash };
 }
 
 export function directInput(input, address) {
@@ -68,6 +77,7 @@ function options(order, api, signer) {
 
 // This hook is called by the SDK before it creates an intent or submits any extrinsic.
 async function terms(api, order, method, args) {
+  if (order.modelHash && hex(args[1]) !== order.modelHash) throw new Refusal('Ідентифікатор моделі в Testnet змінився. Оновіть список.');
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
   const [capacity, account, header] = await Promise.all([
@@ -123,6 +133,7 @@ async function signingChain() {
 }
 
 export async function performDirect(order, pair, save) {
+  if (order.directoryId) await resolveTask(order, order.address);
   await probe(order.endpoint);
   const api = await signingChain();
   try {

@@ -6,6 +6,7 @@ const phases = {
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
 let setup, approval, orders = [], busy = false;
+let miners = [];
 function node(tag, text) {
   const n = document.createElement(tag);
   n.textContent = text;
@@ -14,6 +15,37 @@ function node(tag, text) {
 function facts(list, pairs) {
   list.replaceChildren(...pairs.flatMap(([key, value]) => [node('dt', key), node('dd', value)]));
 }
+function showMiner() {
+  const value = el('minerChoice').value;
+  const row = miners.find(m => m.id === value);
+  el('manualMiner').hidden = el('manualMiner').disabled = value !== 'manual';
+  el('minerDetails').hidden = !row;
+  if (!row) return;
+  const pairs = [['Оператор', row.source], ['Модель', row.model], ['Гаманець майнера', row.miner],
+    ['Служба майнера', row.endpoint], ['Звичайний мінімум', row.minimum + ' FLOP + комісія']];
+  if (row.starter) pairs.push(['Стартові умови', 'Від ' + row.starter + ' FLOP, якщо оператор прийме цей гаманець за стартовим тарифом.']);
+  facts(el('minerDetails'), pairs);
+}
+async function loadMiners() {
+  const select = el('minerChoice'), selected = select.value;
+  el('directoryStatus').textContent = 'Отримуємо дані операторів…';
+  let status;
+  try {
+    const data = await get('/api/miners');
+    miners = data.miners;
+    status = miners.length ? 'Оператори повідомляють про ' + miners.length + ' готових майнерів. Оновлено о ' +
+      new Date(data.updated).toLocaleTimeString('uk-UA') + '.' : 'У доступних каталогах зараз немає готових майнерів.';
+    if (data.unavailable.length) status += ' Немає свіжих даних від ' + data.unavailable.join(', ') + '.';
+  } catch { miners = []; status = 'Не вдалося завантажити каталоги. Оновіть список або введіть адресу вручну.'; }
+  const options = miners.map(m => new Option(m.model + ' · ' + new URL(m.endpoint).hostname.split('.')[0] + ' (' + m.source + ') · ' + m.minimum + ' FLOP', m.id));
+  select.replaceChildren(new Option('Оберіть майнера', ''), ...options, new Option('Ввести адресу вручну…', 'manual'));
+  if (selected === 'manual' || miners.some(m => m.id === selected)) select.value = selected;
+  else if (selected) status += ' Попередній вибір уже недоступний.';
+  showMiner();
+  el('directoryStatus').textContent = status;
+}
+el('minerChoice').onchange = showMiner;
+el('refreshMiners').onclick = () => run(loadMiners);
 async function get(path) {
   const r = await fetch(path);
   if (!r.ok) throw Error('Не вдалося завантажити локальний стан.');
@@ -36,6 +68,7 @@ async function run(fn) {
 }
 function review(data, finalize = false) {
   approval = { data, finalize };
+  el('directory').hidden = true;
   el('compose').hidden = true;
   el('approve').hidden = false;
   el('approvalTitle').textContent = finalize ? 'Завершіть розрахунок' : 'Підтвердіть замовлення';
@@ -61,7 +94,8 @@ function dismiss() {
 }
 function draw() {
   el('connect').hidden = !!setup.address;
-  el('compose').hidden = !setup.address || !!approval || orders.some(r => !terminal(r) || r.running);
+  el('directory').hidden = !!approval || orders.some(r => !terminal(r) || r.running);
+  el('compose').hidden = !setup.address || el('directory').hidden;
   el('history').hidden = !orders.length;
   el('entries').replaceChildren(...orders.map(r => {
     const article = document.createElement('article');
@@ -105,7 +139,11 @@ el('compose').onsubmit = e => {
   e.preventDefault();
   run(async () => {
     el('notice').textContent = 'Перевіряємо майнера, баланс і комісію в Testnet…';
-    const data = Object.fromEntries(['prompt','miner','endpoint','model','cap'].map(k => [k, el(k).value.trim()]));
+    const choice = el('minerChoice').value;
+    if (!choice) { el('minerChoice').focus(); throw Error('Спершу оберіть майнера зі списку або ручне введення.'); }
+    const fields = choice === 'manual' ? ['prompt','miner','endpoint','model','cap'] : ['prompt','cap'];
+    const data = Object.fromEntries(fields.map(k => [k, el(k).value.trim()]));
+    if (choice !== 'manual') data.directoryId = choice;
     const quote = await action('quote', data);
     review(quote); el('notice').textContent = 'Умови дійсні дві хвилини.';
   });
@@ -135,7 +173,7 @@ el('approve').onsubmit = e => {
 };
 async function load() {
   setup = await get('/api/setup');
-  await refresh();
+  await Promise.all([refresh(), loadMiners()]);
   if (orders[0]) for (const k of ['miner','endpoint','model']) el(k).value = orders[0][k];
   el('notice').textContent = '';
 }

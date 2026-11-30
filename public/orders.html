@@ -12,12 +12,20 @@
   <h1>Замовлення моделі</h1>
   <p class="lead">Опишіть завдання. Майнер виконає його, а ви зможете перевірити відповідь і платіж із підключеного гаманця.</p>
   <p id="notice" role="status">Завантажуємо гаманець і замовлення…</p>
+  <section class="guide panel" id="directory" aria-labelledby="minerTitle">
+    <h2 id="minerTitle">Виберіть майнера Testnet</h2>
+    <label for="minerChoice">Модель, майнер і мінімальна сума сеансу</label>
+    <select id="minerChoice"><option value="">Завантажуємо перелік…</option></select>
+    <p id="directoryStatus" role="status"></p>
+    <dl id="minerDetails" hidden></dl>
+    <button type="button" class="back" id="refreshMiners">Оновити список</button>
+  </section>
   <section class="guide panel" id="connect" hidden><h2>Підключіть гаманець</h2><p>Ця адреса буде платником у Testnet. Якщо у вас уже є гаманець, виберіть його в майстрі.</p><a href="/">Відкрити майстер →</a></section>
   <form class="guide panel" id="compose" hidden>
     <h2>Нове завдання</h2>
     <label for="prompt">Що має зробити модель?</label>
     <textarea id="prompt" required maxlength="8000" placeholder="Наприклад, підсумуй ці нотатки й виділи три наступні кроки…"></textarea>
-    <fieldset><legend>Хто виконає завдання</legend>
+    <fieldset id="manualMiner" hidden disabled><legend>Дані від оператора майнера</legend>
       <p>Вставте посилання від оператора майнера Testnet. За його підписаною пропозицією застосунок спробує знайти гаманець майнера й модель.</p>
       <label for="endpoint">HTTPS-адреса служби майнера</label><input id="endpoint" type="url" placeholder="https://…" required spellcheck="false">
       <details><summary>Ввести дані майнера вручну</summary>

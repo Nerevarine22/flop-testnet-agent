@@ -8,6 +8,7 @@ import { profilesAt } from './registration.mjs';
 import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mjs';
 import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
+import { minerDirectory } from './miner-directory.mjs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 let { address, did } = selectedWallet();
@@ -147,6 +148,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && req.url === '/api/setup') return json(200, { ...wizardState(), csrf });
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
+    if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
     if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)

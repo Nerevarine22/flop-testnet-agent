@@ -5,7 +5,7 @@ import { computeChannel } from '@flop-labs/sdk';
 import { formatRaw } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
-import { checkDirect, directInput, discoverMiner, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
+import { checkDirect, resolveTask, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
 
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
 export function createOrders(directory, {
@@ -59,7 +59,7 @@ export function createOrders(directory, {
     async quote(input) {
       const address = wallet().address;
       if (!address) throw new Refusal('Спочатку підключіть гаманець у майстрі.');
-      const task = directInput(await discoverMiner(input), address);
+      const task = await resolveTask(input, address);
       const details = await preview(task);
       for (const [id, q] of drafts) if (q.expires < Date.now()) drafts.delete(id);
       if (drafts.size >= 30) drafts.delete(drafts.keys().next().value);
