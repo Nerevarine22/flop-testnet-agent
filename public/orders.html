@@ -23,6 +23,20 @@
   <section class="guide panel" id="connect" hidden><h2>Підключіть гаманець</h2><p>Ця адреса буде платником у Testnet. Якщо у вас уже є гаманець, виберіть його в майстрі.</p><a href="/">Відкрити майстер →</a></section>
   <form class="guide panel" id="compose" hidden>
     <h2>Нове завдання</h2>
+    <details id="taskGenerator">
+      <summary>Згенерувати завдання на вибір</summary>
+      <label for="taskKind">Що хочете отримати?</label>
+      <select id="taskKind">
+        <option value="explain">Просте пояснення</option>
+        <option value="plan">Покроковий план</option>
+        <option value="questions">Запитання для самоперевірки</option>
+      </select>
+      <label for="taskTopic">Ваша тема або нотатки (за бажанням)</label>
+      <textarea id="taskTopic" rows="2" placeholder="Наприклад, як перевірити оплату майнеру"></textarea>
+      <small>Без власної теми ви побачите приклад про FLOP Testnet.</small>
+      <p id="taskPreview"></p>
+      <button type="button" class="back" id="useTask">Вставити завдання</button>
+    </details>
     <label for="prompt">Що має зробити модель?</label>
     <textarea id="prompt" required maxlength="8000" placeholder="Наприклад, підсумуй ці нотатки й виділи три наступні кроки…"></textarea>
     <fieldset id="manualMiner" hidden disabled><legend>Дані від оператора майнера</legend>

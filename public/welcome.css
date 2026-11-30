@@ -35,6 +35,10 @@
 .guide legend { padding: 0 6px; font-weight: 650; }
 #entries article + article { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
 #entries article p, #terms dd { white-space: pre-wrap; }
+#taskGenerator { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+#taskGenerator summary { color: var(--blue); font-weight: 650; }
+#taskTopic { min-height: 64px; margin-bottom: 4px; }
+#taskPreview { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--blue); padding-left: 12px; }
 @media (max-width: 560px) {
   .onboard .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

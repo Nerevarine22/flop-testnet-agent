@@ -46,6 +46,26 @@ async function loadMiners() {
 }
 el('minerChoice').onchange = showMiner;
 el('refreshMiners').onclick = () => run(loadMiners);
+const taskTemplates = {
+  explain: ['Поясни простими словами й наведи один короткий приклад.', 'Чим відрізняються адреса гаманця і DID агента у FLOP Testnet?'],
+  plan: ['Склади план із трьох конкретних кроків. Для кожного вкажи, як перевірити результат.', 'Як перевірити, що майнер отримав оплату за моє завдання у FLOP Testnet?'],
+  questions: ['Склади три короткі запитання для самоперевірки за цією темою. Після них дай стислий ключ із відповідями.', 'Баланс гаманця, стейк агента та комісія мережі у FLOP Testnet.']
+};
+function previewTask() {
+  const [instruction, example] = taskTemplates[el('taskKind').value];
+  const topic = el('taskTopic').value.trim() || example;
+  el('taskPreview').textContent = instruction + '\n\n' + topic;
+  el('useTask').textContent = el('prompt').value.trim() ? 'Замінити текст завдання' : 'Вставити завдання';
+}
+el('taskTopic').maxLength = el('prompt').maxLength - Math.max(...Object.values(taskTemplates).map(([text]) => text.length)) - 2;
+el('taskGenerator').ontoggle = previewTask;
+el('taskKind').onchange = el('taskTopic').oninput = el('prompt').oninput = previewTask;
+el('useTask').onclick = () => {
+  previewTask();
+  el('prompt').value = el('taskPreview').textContent;
+  el('taskGenerator').open = false;
+  el('prompt').focus();
+};
 async function get(path) {
   const r = await fetch(path);
   if (!r.ok) throw Error('Не вдалося завантажити локальний стан.');
