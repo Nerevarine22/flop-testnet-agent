@@ -76,11 +76,23 @@ async function load() {
 function funding(available, target, includesFee) {
   show('funding', 1);
   el('fundingAddress').textContent = state.address;
-  el('fundingSummary').textContent = 'Доступно на гаманці: ' + available + ' тестових FLOP.';
+  el('fundingSummary').textContent = 'На вашому гаманці доступно ' + available + ' FLOP.';
+  el('faucetSteps').open = available === '0';
   el('fundingTarget').textContent = includesFee
-    ? 'Для цього імені потрібно приблизно ' + target + ' FLOP разом зі стейком, комісією та мінімальним залишком.'
-    : target ? 'Для реєстрації потрібно ' + target + ' FLOP на стейк і мінімальний залишок, плюс комісія мережі.'
+    ? 'Для реєстрації з цим іменем потрібно приблизно ' + target + ' FLOP разом зі стейком, комісією та мінімальним залишком.'
+    : target ? 'Для реєстрації профілю потрібно ' + target + ' FLOP на стейк і мінімальний залишок, а також кошти на комісію.'
       : 'Мережа резервує 10 FLOP. Додатково потрібні кошти на комісію та мінімальний залишок.';
+  if (!target) return '';
+  const raw = amount => {
+    const [whole, fraction = ''] = amount.split('.');
+    return BigInt(whole + fraction.padEnd(18, '0'));
+  };
+  const gap = raw(target) - raw(available);
+  if (gap <= 0n) return 'Для реєстрації ще потрібно покрити комісію мережі.';
+  const digits = gap.toString().padStart(19, '0');
+  const amount = (digits.slice(0, -18) + '.' + digits.slice(-18)).replace(/0+$/, '').replace(/\.$/, '');
+  return includesFee ? 'За оцінкою комісії, для реєстрації бракує ' + amount + ' FLOP.' :
+    'Для реєстрації бракує ' + amount + ' FLOP плюс комісія мережі.';
 }
 async function inspect() {
   const data = await action('inspect');
@@ -91,7 +103,7 @@ async function inspect() {
     rows('outcome', [['Гаманець', state.address], ...data.profiles.flatMap(p => [['Ім’я', p.name], ['DID агента', p.did], ['Статус у мережі', p.status]])]);
     el('tracking').hidden = true;
   } else if (data.needsTopUp || (data.needsTopUp === undefined && data.free === '0')) {
-    funding(data.available ?? data.free, data.minimum, false);
+    el('notice').textContent = funding(data.available ?? data.free, data.minimum, false);
   } else if (data.needsTopUp === undefined) {
     throw Error('Баланс оновлено. Щоб розрахувати комісію в оновленому майстрі, перезапустіть локальний сервер (Ctrl+C, потім npm start) і оновіть сторінку.');
   } else {
@@ -128,7 +140,10 @@ el('importWallet').onsubmit = e => { e.preventDefault(); run('Підключає
 el('inspect').onclick = el('recheck').onclick = () => run('Перевіряємо фіналізовані записи мережі…', inspect);
 async function reviewName() {
   preview = await action('preview', { name: el('agentName').value.trim() });
-  if (!preview.funded) return funding(preview.available, preview.required, true);
+  if (!preview.funded) {
+    el('notice').textContent = funding(preview.available, preview.required, true);
+    return;
+  }
   show('review', 2);
   rows('terms', [['Ім’я', preview.name], ['Гаманець', preview.address], ['Баланс', preview.freeFlop + ' FLOP'],
     ['Буде зарезервовано', preview.stakeFlop + ' FLOP'], ['Орієнтовна комісія', preview.estimatedFeeFlop + ' FLOP'],
@@ -150,7 +165,6 @@ el('copyAddress').onclick = () => run('Копіюємо адресу…', async 
 el('refreshFunding').onclick = () => run('Читаємо підтверджений баланс…', async () => {
   await inspect();
   if (!el('profile').hidden && el('agentName').value.trim()) await reviewName();
-  if (!el('funding').hidden) el('notice').textContent = 'Підтверджений доступний баланс ще недостатній. Якщо запит уже подано, перевірте його результат у крані.';
 });
 el('change').onclick = () => { preview = null; show('profile', 1); };
 el('sign').onsubmit = e => { e.preventDefault(); run('Підписуємо та надсилаємо один раз…', async () => {
