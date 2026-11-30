@@ -49,6 +49,7 @@ const flopLockup = `<svg viewBox="130 240 1740 520" aria-hidden="true" focusable
 const navigation = document.getElementById('siteNav');
 navigation.innerHTML = `<div class="nav-inner">
   <a class="brand" href="/" aria-label="FLOP agent setup">${flopLockup}</a>
+  <span class="network-badge">Testnet</span>
   <button type="button" id="navToggle" aria-expanded="false" aria-controls="mainNav">Menu</button>
   <nav id="mainNav" aria-label="Main navigation">
     <a href="/" data-area="setup">Agent setup</a>
@@ -78,50 +79,6 @@ function highlightArea() {
 }
 highlightArea();
 window.addEventListener('hashchange', highlightArea);
-
-// An exploded array of compute tiles echoes the pixel grid in the FLOP mark.
-function drawChip() {
-  const canvas = document.getElementById('chipArt');
-  const { width, height } = canvas.getBoundingClientRect();
-  if (!width || !height) return;
-  const density = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(width * density);
-  canvas.height = Math.round(height * density);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const scale = Math.min(width / 420, height / 200);
-  ctx.setTransform(density * scale, 0, 0, density * scale, width * density * .52, height * density * .16);
-  const iso = (x, y, z) => [(x - y) * 12, (x + y) * 5.5 - z];
-  function face(vertices, color) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    vertices.forEach(([x, y], i) => { if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
-    ctx.closePath();
-    ctx.fill();
-  }
-  for (let x = -9; x <= 17; x++) for (let y = -9; y <= 17; y++) {
-    const [px, py] = iso(x, y, -95);
-    ctx.fillStyle = '#b1c7e6';
-    ctx.fillRect(px, py, 1.5, 1.5);
-  }
-  const layers = [
-    { size: 9, offset: 0, z: -52, top: '#9ebdf5', left: '#486db8', right: '#6f94d6' },
-    { size: 7, offset: 1, z: -20, top: '#476fe1', left: '#213d91', right: '#3357b9' },
-    { size: 5, offset: 2, z: 14, top: '#00b4d8', left: '#03709b', right: '#0089b0' }
-  ];
-  for (const layer of layers) {
-    for (let i = 0; i < layer.size; i++) for (let j = 0; j < layer.size; j++) {
-      const x = i + layer.offset, y = j + layer.offset, z = layer.z;
-      const s = .86, bottom = z - 7;
-      const a = iso(x, y, z), b = iso(x+s, y, z), c = iso(x+s, y+s, z), d = iso(x, y+s, z);
-      const low = iso(x+s, y+s, bottom);
-      face([b, iso(x+s, y, bottom), low, c], layer.right);
-      face([d, c, low, iso(x, y+s, bottom)], layer.left);
-      face([a, b, c, d], layer.top);
-    }
-  }
-}
-new ResizeObserver(drawChip).observe(document.getElementById('chipArt'));
 
 if (document.getElementById("request-form")) initializeBroker();
 
