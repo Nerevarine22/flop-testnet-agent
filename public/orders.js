@@ -20,7 +20,11 @@ function showMiner() {
   const row = miners.find(m => m.id === value);
   el('manualMiner').hidden = el('manualMiner').disabled = value !== 'manual';
   el('minerDetails').hidden = !row;
+  el('amountChoices').hidden = !row;
   if (!row) return;
+  el('regularAmount').textContent = 'Вставити мінімум · ' + row.minimum + ' FLOP';
+  el('starterAmount').hidden = !row.starter;
+  if (row.starter) el('starterAmount').textContent = 'Вставити стартову суму · ' + row.starter + ' FLOP';
   const pairs = [['Оператор', row.source], ['Модель', row.model], ['Гаманець майнера', row.miner],
     ['Служба майнера', row.endpoint], ['Звичайний мінімум', row.minimum + ' FLOP + комісія']];
   if (row.starter) pairs.push(['Стартові умови', 'Від ' + row.starter + ' FLOP, якщо оператор прийме цей гаманець за стартовим тарифом.']);
@@ -45,6 +49,19 @@ async function loadMiners() {
   el('directoryStatus').textContent = status;
 }
 el('minerChoice').onchange = showMiner;
+function useAmount(key) {
+  const row = miners.find(m => m.id === el('minerChoice').value);
+  if (!row?.[key]) return;
+  el('cap').value = row[key];
+  el('cap').setCustomValidity('');
+  el('cap').focus();
+}
+el('regularAmount').onclick = () => useAmount('minimum');
+el('starterAmount').onclick = () => useAmount('starter');
+el('cap').oninvalid = () => {
+  if (el('cap').validity.valueMissing) el('cap').setCustomValidity('Введіть суму у FLOP або виберіть суму майнера нижче.');
+};
+el('cap').oninput = () => el('cap').setCustomValidity('');
 el('refreshMiners').onclick = () => run(loadMiners);
 const taskTemplates = {
   explain: ['Поясни простими словами й наведи один короткий приклад.', 'Чим відрізняються адреса гаманця і DID агента у FLOP Testnet?'],
@@ -113,6 +130,7 @@ function dismiss() {
   draw();
 }
 function draw() {
+  el('publicWalletHint').hidden = setup.signer !== 'external';
   el('connect').hidden = !!setup.address;
   el('directory').hidden = !!approval || orders.some(r => !terminal(r) || r.running);
   el('compose').hidden = !setup.address || el('directory').hidden;
@@ -168,6 +186,7 @@ el('compose').onsubmit = e => {
     if (!choice) { el('minerChoice').focus(); throw Error('Спершу оберіть майнера зі списку або ручне введення.'); }
     const fields = choice === 'manual' ? ['prompt','miner','endpoint','model','cap'] : ['prompt','cap'];
     const data = Object.fromEntries(fields.map(k => [k, el(k).value.trim()]));
+    data.cap = data.cap.replace(',', '.');
     if (choice !== 'manual') data.directoryId = choice;
     const quote = await action('quote', data);
     review(quote); el('notice').textContent = 'Умови дійсні дві хвилини.';

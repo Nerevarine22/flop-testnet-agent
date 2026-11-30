@@ -46,8 +46,14 @@
       <label for="miner">Адреса гаманця майнера (SS58)</label><input id="miner" spellcheck="false">
       <label for="model">Назва моделі у майнера</label><input id="model" placeholder="Наприклад, qwen/qwen3-8b" spellcheck="false"></details>
     </fieldset>
-    <label for="cap">Сума одного сеансу, FLOP</label><input id="cap" inputmode="decimal" placeholder="0.01" required>
-    <small>За виконану роботу може бути списана вся ця сума. Комісії мережі сплачуються окремо.</small>
+    <label for="cap">Скільки FLOP зарезервувати на це завдання?</label>
+    <input id="cap" inputmode="decimal" aria-describedby="capHelp" placeholder="Введіть суму у FLOP" required>
+    <small id="capHelp">Після підпису гаманець зарезервує цю суму для одного запиту. За виконане завдання може бути списана вся сума. Комісії мережі сплачуються додатково.</small>
+    <div id="amountChoices" hidden>
+      <button type="button" class="back" id="regularAmount"></button>
+      <button type="button" class="back" id="starterAmount" hidden></button>
+    </div>
+    <p id="publicWalletHint" hidden>Підключено публічну адресу. Ви можете перевірити вартість. Щоб оплатити, на наступному екрані виберіть зашифрований JSON-файл цього гаманця, введіть його пароль і підтвердьте замовлення.</p>
     <button class="primary">Перевірити умови</button>
   </form>
   <form class="guide panel" id="approve" hidden>
