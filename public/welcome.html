@@ -10,7 +10,7 @@
 <header class="topbar"><nav class="wrap"><a class="brand" href="/" aria-label="FLOP"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/workspace">Робоча панель ↗</a></nav></header>
 <main class="onboard">
   <h1>Реєстрація агента</h1><p class="lead">Один ключ дає агенту DID TechnoCore й адресу гаманця FLOP.</p>
-  <p id="toolLinks" hidden><a class="quiet" href="#backup">Файл відновлення</a> · <a class="quiet" href="#agentFaucet">Кран через агента</a></p>
+  <p id="toolLinks" hidden><a class="quiet" href="#backup">Файл відновлення</a> · <a class="quiet" href="#agentFaucet">Кран FLOP</a></p>
   <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець і DID</li><li>1 FLOP</li><li>Оплата моделі</li><li>10 FLOP</li><li>Стейк</li><li>Результат</li></ol>
   <section class="panel guide" aria-live="polite">
     <section id="choose" hidden><h2>У вас уже є DID?</h2>
@@ -84,6 +84,17 @@
         <button class="primary">Завантажити адресу + seed (.json)</button></form>
         <button id="download" class="back">Завантажити зашифровану копію</button></div>
       <p id="exportStatus" role="status"></p>
-      <section id="agentFaucet"><h3>Кран через агента</h3><p>Передайте цей запит агенту, який працює з репозиторієм на цьому комп’ютері.</p><p id="faucetPrompt"></p></section>
+      <section id="agentFaucet"><h3>Кран FLOP Testnet</h3>
+        <button id="getFaucet" type="button" class="primary">Отримати тестові FLOP</button>
+        <button id="faucetSigner" type="button" class="back" hidden>Додати підпис до гаманця</button>
+        <form id="faucetForm" hidden><dl id="faucetTerms"></dl>
+          <label id="faucetUnlock">Пароль локального гаманця<input id="faucetPassword" type="password" maxlength="1024" autocomplete="off"></label>
+          <button class="primary">Підписати запит до крана</button><button id="cancelFaucet" type="button">Скасувати</button>
+        </form>
+        <p id="faucetStatus" role="status"></p>
+        <a id="faucetTx" class="quiet" target="_blank" rel="noreferrer" hidden>Переглянути транзакцію у FLOPScan ↗</a>
+        <button id="checkFaucet" class="back" type="button" hidden>Перевірити той самий запит</button>
+        <details><summary>Запит через агента в терміналі</summary><p id="faucetPrompt"></p></details>
+      </section>
     </section>
 </main></body></html>

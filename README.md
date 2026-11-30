@@ -10,7 +10,11 @@ Give this repository to Codex or Claude Code and say **“Start the local regist
 4. **Review and register.** The page shows the owner, 10 FLOP stake, estimated network fee and required remaining balance. If funding is insufficient, use the official faucet or agent CLI and recheck. Sign locally using the configured wallet, an existing encrypted Polkadot JSON backup, or use the call bytes with an external signer. Explicitly confirm before submitting. The page preserves the transaction hash across reloads and can check finalized blocks without resubmitting. After an external signature, recheck the profile once the transaction is finalized.
 5. **Use the agent.** Broker access is optional for registration. Open the workspace after registration to select a payer and preview a real task. Advanced terminal registration and receipt verification are described below.
 
-### Request faucet funds through the agent
+### Request Testnet faucet funds
+
+Open **Кран FLOP → Отримати тестові FLOP** in the local wizard. Review the recipient and live grant rules, then unlock the wallet and sign one request. For a pending result, **Перевірити той самий запит** reconciles the original signed claim even after a restart. The wizard shows the transaction link and the finality reported by the faucet.
+
+#### Through the agent
 
 Run `npm run faucet` for the selected wallet and current Testnet faucet rules. For an isolated wizard profile add `-- --profile "PROFILE_DIRECTORY"` from the repository. Confirm the displayed SS58 with the operator. After the operator authorizes one request, record a decimal nonce (for example the current Unix timestamp in milliseconds) and use the same value for this claim.
 

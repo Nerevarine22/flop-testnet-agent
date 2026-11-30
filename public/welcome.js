@@ -61,6 +61,7 @@ async function load() {
   const r = await fetch('/api/setup');
   if (!r.ok) throw Error('Не вдалося відкрити налаштування.');
   state = await r.json();
+  showFaucetClaim(state.faucetClaim);
   el('walletTools').hidden = el('toolLinks').hidden = !state.address;
   el('faucetPrompt').textContent = 'Перевір умови крана FLOP Testnet для адреси ' + state.address + ' командою npm run faucet' +
     (state.faucetProfile ? ' з параметром --profile для папки ' + state.faucetProfile : ' для активного профілю') +
@@ -106,12 +107,12 @@ async function funding(available, target, includesFee) {
   } catch { /* An unavailable journal must not prompt a repeat purchase. */ }
   const paid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.txHash && Number(r.evidence.minerPaid) > 0);
   const pending = orders?.some(r => !['paid','failed','rejected','closed'].includes(r.phase));
-  const faucet = 'https://faucet.flop.network/';
+  const faucet = '#agentFaucet';
   let step, title, instruction, label, href;
   if (paid) {
     step = 3; title = 'Оплату підтверджено. Перевірте умови крана';
     instruction = 'Якщо цей гаманець уже отримував стартову видачу, кран перевірить витрату й 24-годинний інтервал для поповнення на 10 FLOP. Якщо ви поповнили гаманець самостійно й звертаєтеся вперше, стартова видача становить 1 FLOP. Запит можна подати на сайті або через агента.';
-    label = 'Перейти до крана ↗'; href = faucet;
+    label = 'Отримати FLOP у майстрі →'; href = faucet;
   } else if (!orders || pending) {
     step = 2; title = 'Перевірте оплату завдання';
     instruction = pending ? 'У вас уже є замовлення. Відкрийте його і перевірте платіж. Після фіналізації поверніться до майстра.' :
@@ -119,8 +120,8 @@ async function funding(available, target, includesFee) {
     label = 'Відкрити мої замовлення →'; href = '/orders#history';
   } else if (available === '0') {
     step = 1; title = 'Отримайте стартовий 1 FLOP';
-    instruction = 'Для першої видачі відкрийте кран Testnet, підключіть цей гаманець і натисніть Request FLOP. Потім поверніться сюди й перевірте надходження.';
-    label = 'Відкрити кран Testnet ↗'; href = faucet;
+    instruction = 'У розділі крана перевірте адресу та підпишіть запит. Після видачі оновіть баланс.';
+    label = 'Отримати FLOP у майстрі →'; href = faucet;
   } else {
     step = 2; title = 'Оплатіть завдання моделі';
     instruction = 'Виберіть незалежного майнера й дайте моделі корисне завдання. Можна витратити частину стартового 1 FLOP. Перед підписом перевірте суму сеансу й залиште кошти на комісії.';
@@ -132,7 +133,7 @@ async function funding(available, target, includesFee) {
   el('fundingSummary').textContent = 'Доступний баланс гаманця — ' + available + ' FLOP.';
   el('fundingInstruction').textContent = instruction;
   const link = el('fundingAction');
-  link.textContent = label; link.href = href; link.target = href === faucet ? '_blank' : '_self'; link.rel = 'noreferrer';
+  link.textContent = label; link.href = href; link.target = '_self'; link.rel = 'noreferrer';
   el('paymentProof').hidden = !paid;
   el('paymentProof').textContent = paid ? 'Майнеру зараховано ' + paid.evidence.minerPaid + ' FLOP. Транзакція ' + paid.evidence.txHash : '';
   el('externalSpend').hidden = !!paid;
@@ -179,7 +180,7 @@ function togglePhrase() {
   if (!enabled) clearSecrets();
 }
 function clearSecrets() {
-  for (const id of ['seedWords','seedPath','importPassword','importRepeat','restorePassword','restoreFile','exportPassword']) el(id).value = '';
+  for (const id of ['seedWords','seedPath','importPassword','importRepeat','restorePassword','restoreFile','exportPassword','faucetPassword']) el(id).value = '';
 }
 window.addEventListener('pagehide', clearSecrets);
 el('withPhrase').onchange = togglePhrase;
@@ -394,4 +395,64 @@ async function check(block) {
 el('check').onclick = () => run('Перевіряємо фіналізовані блоки…', () => check(''));
 el('lookup').onclick = () => run('Перевіряємо блок…', () => check(el('block').value.trim()));
 el('resume').onclick = () => run('Читаємо локальні налаштування…', load);
+let faucetDraft;
+function showFaucetClaim(row) {
+  state.faucetClaim = row;
+  faucetDraft = null;
+  el('faucetForm').reset();
+  el('faucetForm').hidden = true;
+  el('getFaucet').hidden = !!row?.pending || state.signer === 'external';
+  el('faucetSigner').hidden = state.signer !== 'external' || !!row?.pending;
+  el('checkFaucet').hidden = !row?.pending;
+  el('faucetTx').hidden = !row?.txHash;
+  if (row?.txHash) el('faucetTx').href = 'https://testnet.flopscan.io/transactions/' + encodeURIComponent(row.txHash);
+  const status = {
+    finalized: 'Кран підтвердив фіналізацію переказу. Можна перевірити баланс.',
+    included: 'Переказ включено в блок. Очікуємо фіналізацію.',
+    accepted: 'Кран прийняв запит. Перевірте статус переказу.',
+    refused: 'Кран відхилив запит.',
+    unknown: 'Результат ще невідомий. Перевірте збережений запит.'
+  };
+  const message = row ? [status[row.status], row.amount ? 'Сума — ' + row.amount + ' FLOP.' : '',
+    row.detail, row.nextAt ? 'Наступна спроба — ' + new Date(row.nextAt).toLocaleString('uk-UA') + '.' : ''].filter(Boolean).join(' ') :
+    state.signer === 'external' ? 'Для запиту потрібен підпис цього гаманця.' : '';
+  el('faucetStatus').textContent = message;
+}
+function faucetAction(message, fn) {
+  return run(message, async () => {
+    el('faucetStatus').textContent = message;
+    try { await fn(); }
+    catch (error) {
+      showFaucetClaim(state.faucetClaim);
+      el('faucetStatus').textContent = error.message + ' Оновіть умови або перевірте збережений запит.';
+    } finally { el('notice').textContent = ''; }
+  });
+}
+el('getFaucet').onclick = () => faucetAction('Перевіряємо умови крана…', async () => {
+  const draft = await action('faucet-preview');
+  if (draft.previous) return showFaucetClaim(draft.previous);
+  faucetDraft = draft;
+  const t = draft.terms;
+  rows('faucetTerms', [['Гаманець-отримувач', draft.address], ['Перша видача', t.first + ' FLOP'],
+    ['Поповнення після підтвердженої витрати', t.refill + ' FLOP'], ['Між видачами', (t.cooldown / 3600) + ' год']]);
+  el('faucetForm').hidden = false; el('getFaucet').hidden = true;
+  el('faucetUnlock').hidden = state.signer === 'legacy';
+  el('faucetPassword').required = state.signer !== 'legacy';
+  el('faucetStatus').textContent = 'Кран визначить доступну суму за історією цього гаманця.';
+});
+el('cancelFaucet').onclick = () => showFaucetClaim(state.faucetClaim);
+el('faucetSigner').onclick = () => { openImport(); el('importWallet').scrollIntoView(); };
+el('faucetForm').onsubmit = e => {
+  e.preventDefault();
+  if (!faucetDraft) return;
+  faucetAction('Подаємо один підписаний запит…', async () => {
+    const { nonce, address } = faucetDraft;
+    const password = el('faucetPassword').value;
+    el('faucetPassword').value = '';
+    showFaucetClaim(await action('faucet-submit', { address, nonce, password, confirm: true }));
+  });
+};
+el('checkFaucet').onclick = () => faucetAction('Перевіряємо збережений запит…', async () => {
+  showFaucetClaim(await action('faucet-check', { nonce: state.faucetClaim.nonce }));
+});
 run('Відкриваємо локальні налаштування…', load);

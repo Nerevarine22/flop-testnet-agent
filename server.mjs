@@ -10,6 +10,7 @@ import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mj
 import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
 import { minerDirectory } from './miner-directory.mjs';
+import { createFaucetClaims } from './faucet-claims.mjs';
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
 const port = Number(values.port);
@@ -18,6 +19,7 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 let { address, did } = selectedWallet();
 const wizard = createWizard();
 const orders = createOrders('data');
+const faucetClaims = createFaucetClaims('data');
 const savedBroker = existsSync('data/broker.json') ? JSON.parse(readFileSync('data/broker.json', 'utf8')) : null;
 const key = savedBroker ? savedBroker.key : process.env.FLOP_API_KEY;
 const origin = savedBroker ? savedBroker.origin : process.env.FLOP_KEY_ORIGIN || '';
@@ -75,6 +77,9 @@ async function status() {
 }
 
 async function action(path, data) {
+  if (path === '/api/setup/faucet-preview') return faucetClaims.preview();
+  if (path === '/api/setup/faucet-submit') return faucetClaims.submit(data);
+  if (path === '/api/setup/faucet-check') return faucetClaims.check(data);
   if (path === '/api/orders/quote') return orders.quote(data);
   if (path === '/api/orders/submit') return orders.submit(data);
   if (path === '/api/orders/check') return orders.check(data.id);
@@ -154,11 +159,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
       return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
     }
-    if (req.method === 'GET' && req.url === '/api/setup') return json(200, { ...wizardState(), csrf });
+    if (req.method === 'GET' && req.url === '/api/setup') {
+      const state = wizardState();
+      return json(200, { ...state, faucetClaim: faucetClaims.current(state.address), csrf });
+    }
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
-    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check','/api/setup/faucet-preview','/api/setup/faucet-submit','/api/setup/faucet-check'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
       return json(403, { error: 'Invalid local request' });
     req.setEncoding('utf8');
