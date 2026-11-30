@@ -2,6 +2,8 @@ const get = id => document.getElementById(id);
 let status = null;
 let checking = false;
 let sending = false;
+let quote = null;
+let quoteEpoch = 0;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -25,19 +27,22 @@ function renderStatus(data) {
     ...statusGroup('Network', [
       ['Chain genesis', data.chainVerified ? 'Verified' : 'Unverified', data.chainVerified ? 'good' : 'pending'],
       ['Faucet', data.faucet?.status || 'Unknown'],
-      ['Enrollment', data.enrollmentAdvertised ? 'Advertised · untested' : 'Unverified']
+      ['On-chain profiles', !data.address ? 'Choose a wallet first' : data.profiles === null ? 'Unavailable' : data.profiles.map(p => p.did + ' · ' + p.status).join(', ') || 'None'],
+      ['Finalized free balance', data.balance ? data.balance.free + ' FLOP' : 'Unavailable']
     ]),
     ...statusGroup('Identity', [
       ['Public DID', data.did || 'Not configured', data.did ? 'public-id' : 'pending'],
       ['SS58 wallet', data.address || 'Not configured', data.address ? 'public-id' : 'pending'],
-      ['Credential', data.credentialConfigured ? 'Configured · ownership unverified' : 'Not configured',
-        data.credentialConfigured ? '' : 'pending']
+      ['Broker', data.origin],
+      ['Key allowance', data.allowance ? data.allowance.remaining + ' FLOP' : 'Unverified'],
+      ['Lifetime budget', data.committed + ' / ' + data.limit + ' FLOP']
     ])
   );
 
   const model = get('model');
   const previous = model.value;
   model.replaceChildren(...data.models.map(id => new Option(id, id)));
+  if (data.models.length) model.prepend(new Option('Auto · match to task', 'auto', true, true));
   if (!data.models.length) model.add(new Option('No models available', ''));
   if (data.models.includes(previous)) model.value = previous;
 
@@ -48,6 +53,22 @@ function renderStatus(data) {
     const time = element('time', new Date(record.time).toLocaleString());
     time.dateTime = record.time;
     row.append(time, element('strong', record.model), element('span', record.status));
+    const info = element('small', record.id);
+    const check = element('button', 'Check receipt', 'receipt');
+    check.type = 'button';
+    check.onclick = async () => {
+      check.disabled = true;
+      try {
+        await post('/api/receipt', { id: record.id });
+        await refresh();
+      } catch (error) { info.textContent = error.message; check.disabled = false; }
+    };
+    row.append(info, check);
+    if (record.evidence) {
+      const e = record.evidence;
+      row.append(element('small', 'Channel payer: ' + e.payer + ' · miner paid ' + e.minerPaid +
+        ' FLOP · agent voucher units: ' + (e.voucherUnits ?? 'unverified') + ' · tx ' + e.txHash));
+    }
     return row;
   });
   get('history').replaceChildren(...(history.length ? history : [element('p', 'No responses in this session yet.', 'muted')]));
@@ -57,7 +78,10 @@ function readiness() {
   if (sending) return 'Waiting for the gateway…';
   if (checking) return 'Checking connection…';
   if (!status) return 'Refresh the connection status to continue.';
-  if (!status.address || !status.credentialConfigured) return 'Set up your wallet and gateway credential to send.';
+  if (status.pending) return 'Check the outstanding receipt in the journal.';
+  if (!status.address || !status.allowance) return 'Connect a wallet and verify a broker key to send.';
+  if (!Number(status.limit)) return 'Set a local lifetime budget to enable sending.';
+  if (!quote) return 'Preview your model and cost before authorizing.';
   if (!status.chainVerified) return 'Verify the chain connection to send.';
   if (!get('model').value) return 'Waiting for an available model.';
   if (!get('prompt').value.trim()) return 'Enter a prompt to continue.';
@@ -71,10 +95,12 @@ function updateControls() {
   get('send').disabled = Boolean(reason);
   get('refresh').disabled = checking || sending;
   get('model').disabled = checking || sending || !status?.models.length;
-  get('confirm').disabled = sending;
+  get('confirm').disabled = sending || !quote;
+  get('preview').disabled = checking || sending || !status?.models.length || !get('prompt').value.trim() || !(Number(get('cap').value) > 0);
 }
 
 async function refresh() {
+  invalidate();
   checking = true;
   updateControls();
   try {
@@ -97,7 +123,8 @@ async function refresh() {
 async function send(event) {
   event.preventDefault();
   if (readiness()) return;
-  const payload = { model: get('model').value, prompt: get('prompt').value, confirm: true };
+  const payload = { quote: quote.id, confirm: true };
+  invalidate();
   sending = true;
   get('confirm').checked = false;
   get('response').hidden = false;
@@ -121,7 +148,36 @@ async function send(event) {
 
 get('refresh').addEventListener('click', refresh);
 get('request-form').addEventListener('submit', send);
-get('request-form').addEventListener('input', updateControls);
+function invalidate() {
+  quoteEpoch++;
+  quote = null;
+  get('confirm').checked = false;
+  get('quote').textContent = 'Preview sends your prompt for model discovery or a cost estimate.';
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': status.csrf }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || 'Service unavailable.');
+  return data;
+}
+get('request-form').addEventListener('input', event => {
+  if (event.target.id !== 'confirm') invalidate();
+  updateControls();
+});
+get('preview').onclick = async () => {
+  invalidate();
+  const epoch = quoteEpoch;
+  get('preview').disabled = true;
+  get('quote').textContent = 'Requesting estimate…';
+  try {
+    const result = await post('/api/quote', { prompt: get('prompt').value, cap: get('cap').value.trim(), model: get('model').value });
+    if (epoch !== quoteEpoch) return;
+    quote = result;
+    get('quote').textContent = result.model + ' · estimated ' + result.estimate + ' FLOP · limit ' + result.cap + ' FLOP' + (result.capability ? ' · ' + result.capability : '');
+    setTimeout(() => { if (quote === result) { invalidate(); updateControls(); } }, 60000);
+  } catch (error) { if (epoch === quoteEpoch) get('quote').textContent = error.message; }
+  finally { updateControls(); }
+};
 refresh();
 
 // Draw a static wireframe landscape in the banner at the display resolution.

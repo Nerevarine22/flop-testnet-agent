@@ -100,3 +100,9 @@ footer { padding: 22px 0 30px; display: flex; justify-content: space-between; ga
   .history-row { grid-template-columns: 1fr; gap: 2px; }
   footer { flex-wrap: wrap; }
 }
+
+#cap { width: min(100%, 15em); padding: 9px; border: 1px solid #b8c0cb; border-radius: 7px; font: inherit; }
+#preview, .receipt { padding: 9px 12px; background: #eef1ff; color: var(--blue); }
+#preview:disabled { color: var(--muted); }
+#quote { margin: 10px 0 16px; }
+.history-row small { overflow-wrap: anywhere; }

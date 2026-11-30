@@ -1,48 +1,152 @@
 import http from 'node:http';
-import {readFileSync,existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import {randomBytes} from 'node:crypto';
-import {identity} from './identity.mjs';
-if(existsSync('.env'))process.loadEnvFile('.env');
-const PORT=4173, HOST='127.0.0.1';
-const FAUCET='https://faucet.flop.network', GATEWAY='https://gateway.testnet.flop.network',RPC='https://testnet.flop.network';
-const GENESIS='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
-const did=process.env.FLOP_DID||'',address=process.env.FLOP_ADDRESS||'',key=process.env.FLOP_API_KEY||'';
-const csrf=randomBytes(32).toString('hex');
-let busy=false, history=[];
-const seed=process.env.FLOP_ED25519_SEED;
-if(seed){if(!/^[a-f0-9]{64}$/i.test(seed))throw Error('Invalid seed');const derived=identity(Buffer.from(seed,'hex'));if(derived.did!==did||derived.address!==address)throw Error('Identity mismatch; fix local configuration.');}
-async function request(url,options={}){const res=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error('Upstream HTTP '+res.status);return res.json();}
-async function rpc(method,params=[]){const r=await request(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});if(r.error)throw Error('RPC error');return r.result;}
-async function network(){const hash=await rpc('chain_getBlockHash',[0]);if(hash!==GENESIS)throw Error('Unexpected genesis');return hash;}
-async function status(){const [chain,faucet,discovery,models]=await Promise.allSettled([network(),request(FAUCET+'/limits'),request(GATEWAY+'/v1'),request(GATEWAY+'/v1/models')]);return {did,address,credentialConfigured:!!key,chainVerified:chain.status==='fulfilled',faucet:faucet.status==='fulfilled'?{status:faucet.value.faucet?.status,agent:faucet.value.faucet?.agent,asOf:faucet.value.asOf}:null,enrollmentAdvertised:discovery.status==='fulfilled'&&discovery.value.wallet_enrollment===GATEWAY+'/v1/enroll/wallet/challenge',models:models.status==='fulfilled'?(models.value.data||[]).map(x=>x.id).filter(x=>typeof x==='string'):[],history,csrf};}
-const page=readFileSync(fileURLToPath(new URL('./public/index.html',import.meta.url)));
-const js=readFileSync(fileURLToPath(new URL('./public/app.js',import.meta.url)));
-const css=readFileSync(fileURLToPath(new URL('./public/style.css',import.meta.url)));
-function json(res,status,data){res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));}
-async function body(req){let s='';for await(const part of req){s+=part;if(s.length>16000)throw Error('Request too large');}return JSON.parse(s);}
-http.createServer(async(req,res)=>{
- res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
- if(![`${HOST}:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){json(res,403,{error:'Invalid host'});return;}
- try{
- if(req.method==='GET'&&req.url==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(page);}
- else if(req.method==='GET'&&req.url==='/app.js'){res.setHeader('content-type','text/javascript');res.end(js);}
- else if(req.method==='GET'&&req.url==='/style.css'){res.setHeader('content-type','text/css');res.end(css);}
- else if(req.method==='GET'&&req.url==='/api/status')json(res,200,await status());
- else if(req.method==='POST'&&req.url==='/api/chat'){
- if(req.headers.origin!==`http://${req.headers.host}`||req.headers['x-csrf-token']!==csrf){json(res,403,{error:'Invalid local request'});return;}
- if(!key||!address||busy){json(res,409,{error:'Configure an existing supported credential and public wallet; wait for any active request.'});return;}
- const data=await body(req);
- if(typeof data.prompt!=='string'||!data.prompt.trim()||data.prompt.length>8000||typeof data.model!=='string'||data.confirm!==true){json(res,400,{error:'Invalid or unconfirmed request'});return;}
- busy=true;
- try{
- await network();
- const catalog=await request(GATEWAY+'/v1/models');
- if(!catalog.data?.some(x=>x.id===data.model))throw Error('Model not available');
- const result=await request(GATEWAY+'/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model:data.model,messages:[{role:'user',content:data.prompt}],max_tokens:128,stream:false})});
- const row={time:new Date().toISOString(),model:data.model,usage:result.usage||null,status:'Response received; settlement and voucher NOT verified'};
- history=[row,...history].slice(0,30);json(res,200,{text:result.choices?.[0]?.message?.content||'',record:row});
- }finally{busy=false;}
- }else json(res,404,{error:'Not found'});
- }catch(e){json(res,502,{error:'Request failed. Check upstream availability and credentials; do not blindly retry.'});}
-}).listen(PORT,HOST,()=>console.log('FLOP Agent Starter: http://127.0.0.1:'+PORT));
+import { readFileSync, existsSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { balance, chain, formatRaw, profile, verifyPayment } from './chain.mjs';
+import { profilesAt } from './registration.mjs';
+import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mjs';
+import { identity } from './identity.mjs';
+
+if (existsSync('.env')) process.loadEnvFile('.env');
+const address = process.env.FLOP_ADDRESS || '';
+const did = process.env.FLOP_DID || '';
+const savedBroker = existsSync('data/broker.json') ? JSON.parse(readFileSync('data/broker.json', 'utf8')) : null;
+const key = savedBroker ? savedBroker.key : process.env.FLOP_API_KEY;
+const origin = savedBroker ? savedBroker.origin : process.env.FLOP_KEY_ORIGIN || '';
+if (origin && ![profile.gateway, profile.broker].includes(origin)) throw Error('Unsupported Testnet credential origin.');
+const base = origin || profile.gateway;
+const limit = savedBroker ? savedBroker.limit : process.env.FLOP_BUDGET || '0';
+capRaw(limit);
+if (process.env.FLOP_ED25519_SEED) {
+  const seed = process.env.FLOP_ED25519_SEED;
+  if (!/^[a-f0-9]{64}$/i.test(seed)) throw Error('Invalid local seed.');
+  const derived = identity(Buffer.from(seed, 'hex'));
+  if (derived.address !== address || derived.did !== did) throw Error('Local identity mismatch.');
+}
+const journal = openJournal('data');
+const csrf = randomBytes(32).toString('hex');
+const quotes = new Map();
+let busy = false;
+
+async function readJson(url, options = {}) {
+  const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Refusal('Service returned HTTP ' + response.status + '. Check the issuer and service availability.');
+  return response.json();
+}
+function gateway(path, body, authorized = false, headers = {}) {
+  if (authorized && !(origin && key)) throw new Refusal('Configure an issuer-bound key locally.');
+  return readJson(base + '/v1' + path, { method: body ? 'POST' : 'GET',
+    headers: { ...(body && { 'content-type': 'application/json' }), ...(authorized && { authorization: 'Bearer ' + key }), ...headers },
+    ...(body && { body: JSON.stringify(body) }) });
+}
+async function catalog(scope = null) {
+  const result = await gateway('/models');
+  return result.data.filter(m => !scope || scope.includes(m.id) || scope.includes(m['x-flop']?.registry_model)).map(m => m.id).filter(id => typeof id === 'string');
+}
+async function account() {
+  const info = await gateway('/keys/me', undefined, true);
+  if (!Number.isFinite(info.remaining_quota) || info.remaining_quota < 0 ||
+      (info.expires_at !== null && (!Number.isSafeInteger(info.expires_at) || info.expires_at <= Date.now())))
+    throw new Refusal('Credential expired or quota unavailable.');
+  return { remaining: info.remaining_quota, expires: info.expires_at, uses: info.uses_remaining,
+    models: Array.isArray(info.scope?.models) ? info.scope.models.map(m => typeof m === 'string' ? m : m.requested_slug || m.registry_model) : null };
+}
+async function walletState() {
+  const api = await chain();
+  const head = await api.rpc.chain.getFinalizedHead();
+  return { verified: true, profiles: address ? await profilesAt(await api.at(head), address) : [] };
+}
+async function status() {
+  const [network, funds, faucet, models, allowance] = await Promise.allSettled([
+    walletState(), address ? balance(address) : null, readJson(profile.faucet + '/limits'), catalog(), key && origin ? account() : null
+  ]);
+  return { address, did, origin: base, chainVerified: !!network.value?.verified, profiles: network.value?.profiles ?? null,
+    balance: funds.value ?? null, faucet: { status: faucet.value?.faucet?.status }, models: models.value ?? [],
+    credentialConfigured: !!key, allowance: allowance.value ?? null, limit, committed: formatRaw(journal.committed()),
+    history: journal.rows.slice(0, 30), pending: journal.rows.some(r => r.pending), csrf };
+}
+
+async function action(path, data) {
+  if (path === '/api/quote') {
+    const scope = key && origin ? (await account()).models : null;
+    const quote = await quoteTask(gateway, await catalog(scope), data);
+    const id = randomUUID();
+    for (const [k, q] of quotes) if (q.until <= Date.now()) quotes.delete(k);
+    if (quotes.size >= 100) quotes.delete(quotes.keys().next().value);
+    quotes.set(id, { ...quote, until: Date.now() + 60000 });
+    return { id, model: quote.payload.model, estimate: quote.estimate, capability: quote.capability, cap: quote.cap };
+  }
+  if (path === '/api/receipt') {
+    const row = journal.rows.find(r => r.id === data.id);
+    if (!row || row.origin !== origin) throw new Refusal('Request absent or configured issuer differs.');
+    const receipt = await gateway('/keys/me/receipts/' + encodeURIComponent(row.id), undefined, true);
+    const changes = reconcile(row, receipt);
+    journal.update(row.id, changes);
+    if (receipt.state === 'settled' && receipt.channel_id && receipt.terminal_event) {
+      try {
+        const evidence = await verifyPayment(row.address, receipt.channel_id, receipt.terminal_event);
+        journal.update(row.id, { evidence, status: 'Finalized channel settlement · ' +
+          (evidence.payerMatches ? 'selected wallet paid' : 'different payer') });
+      } catch { /* Ledger status is preserved if chain evidence is unavailable. */ }
+    }
+    return { row: journal.rows.find(r => r.id === data.id) };
+  }
+  if (path !== '/api/chat') throw new Refusal('Unknown action.');
+  const quote = quotes.get(data.quote);
+  if (!quote || quote.until <= Date.now() || data.confirm !== true || !address)
+    throw new Refusal('Preview again and authorize the quoted request.');
+  quotes.delete(data.quote);
+  await chain();
+  const allowance = await account();
+  if (allowance.remaining < Number(quote.cap) || allowance.uses === 0) throw new Refusal('Insufficient broker allowance.');
+  if (!(await catalog(allowance.models)).includes(quote.payload.model)) throw new Refusal('Model unavailable or outside credential scope.');
+  if (Date.now() >= quote.until) throw new Refusal('Quote expired. Preview again.');
+  const id = randomUUID();
+  journal.reserve({ id, origin, address, time: new Date().toISOString(), model: quote.payload.model, cap: quote.cap }, limit);
+  try {
+    const result = await gateway('/chat/completions', { ...quote.payload, stream: false, max_cost_flop: Number(quote.cap) },
+      true, { 'X-Request-ID': id, 'Idempotency-Key': id });
+    journal.update(id, { status: 'Response received · reconcile receipt' });
+    return { text: result.choices?.[0]?.message?.content ?? '', record: journal.rows[0] };
+  } catch {
+    throw new Refusal('Outcome unknown. Use Check receipt for ' + id + ' before another request.');
+  }
+}
+
+const files = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+const server = http.createServer(async (req, res) => {
+  function json(code, value) {
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(value));
+  }
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  if (!['127.0.0.1:4173','localhost:4173'].includes(req.headers.host)) return json(403, { error: 'Invalid host' });
+  try {
+    if (req.method === 'GET' && Object.hasOwn(files, req.url)) {
+      const [name, type] = files[req.url];
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+      return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
+    }
+    if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
+    if (req.method !== 'POST' || !['/api/chat','/api/quote','/api/receipt'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
+      return json(403, { error: 'Invalid local request' });
+    req.setEncoding('utf8');
+    let body = '';
+    for await (const part of req) {
+      body += part;
+      if (Buffer.byteLength(body) > 64000) return json(413, { error: 'Request too large' });
+    }
+    let data;
+    try { data = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
+    if (!data || typeof data !== 'object') return json(400, { error: 'Expected an object' });
+    if (busy) return json(409, { error: 'Another operation is active.' });
+    busy = true;
+    try { return json(200, await action(req.url, data)); } finally { busy = false; }
+  } catch (error) {
+    return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : 'Service or evidence unavailable. Reconcile before retrying.' });
+  }
+});
+server.listen(4173, '127.0.0.1', () => console.log('FLOP workspace: http://127.0.0.1:4173'));
