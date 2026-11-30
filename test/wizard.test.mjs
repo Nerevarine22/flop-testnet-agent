@@ -59,3 +59,28 @@ test('registration binds one consent to the reviewed owner, call and fee', async
   await assert.rejects(preview());
   assert.equal(broadcasts, 1);
 });
+
+test('registration preview round-trips user names through the Polkadot Bytes codec', async () => {
+  const { TypeRegistry } = await import('@polkadot/types');
+  const { prepare } = await import('../registration-flow.mjs');
+  const registry = new TypeRegistry();
+  let decoded;
+  const api = {
+    rpc: { chain: { getFinalizedHead: async () => 'head' } },
+    at: async () => ({ query: {
+      agentIdentity: { agentsByOwner: async () => [] },
+      system: { account: async () => ({ nonce: 0, data: { free: 0n, frozen: 0n } }) }
+    } }),
+    tx: { agentIdentity: { registerAgent: raw => {
+      decoded = registry.createType('Bytes', raw).toUtf8();
+      return { paymentInfo: async () => ({ partialFee: 1n }), method: { toHex: () => '0x01' } };
+    } } },
+    consts: { balances: { existentialDeposit: 1n } }
+  };
+  for (const name of ['bob', 'Боб', '0x01']) {
+    const quote = await prepare(api, 'fixture', name, '10');
+    assert.equal(decoded, name);
+    assert.equal(quote.funded, false);
+    assert.equal(quote.available, '0');
+  }
+});

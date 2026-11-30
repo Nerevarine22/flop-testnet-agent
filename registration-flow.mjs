@@ -5,18 +5,32 @@ import { profilesAt, registrationEvent } from './registration.mjs';
 
 export const file = 'data/registration.json';
 export function receipt() { return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null; }
+export function availableRaw({ free, frozen }) {
+  const difference = BigInt(free) - BigInt(frozen);
+  return difference > 0n ? difference : 0n;
+}
 export async function prepare(api, address, name, stake) {
   if (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name) > 32) throw new Refusal('Ім’я має містити від 1 до 32 байтів.');
   const amount = capRaw(stake);
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
   if ((await profilesAt(view, address)).length) throw new Refusal('У цього гаманця вже є профіль. Перевірте його ще раз.');
-  const tx = api.tx.agentIdentity.registerAgent(Buffer.from(name, 'utf8'), 'Supervised', [], [], '', amount.toString());
-  const { partialFee } = await tx.paymentInfo(address, { nonce: await api.rpc.system.accountNextIndex(address) });
-  const { data } = await view.query.system.account(address);
+  // The Bytes codec treats a Uint8Array as already SCALE-encoded. A hex string
+  // represents the raw UTF-8 payload and lets the codec add the length prefix.
+  const nameHex = '0x' + Buffer.from(name, 'utf8').toString('hex');
+  const tx = api.tx.agentIdentity.registerAgent(nameHex, 'Supervised', [], [], '0x', amount.toString());
+  const account = await view.query.system.account(address);
+  const { data } = account;
+  let partialFee;
+  try {
+    ({ partialFee } = await tx.paymentInfo(address, { nonce: account.nonce }));
+  } catch {
+    throw new Refusal('Не вдалося отримати оцінку комісії від Testnet. Транзакцію не надіслано. Перевірте з’єднання й оновіть розрахунок.');
+  }
   const required = amount + BigInt(partialFee) + BigInt(api.consts.balances.existentialDeposit);
+  const available = availableRaw(data);
   return { tx, address, name, stakeFlop: stake, freeFlop: formatRaw(data.free), estimatedFeeFlop: formatRaw(partialFee),
-    required: formatRaw(required), funded: BigInt(data.free) - BigInt(data.frozen) >= required, callHex: tx.method.toHex() };
+    available: formatRaw(available), required: formatRaw(required), funded: available >= required, callHex: tx.method.toHex() };
 }
 export async function broadcast(api, {address, name, tx}, pair) {
   if (existsSync(file)) throw new Refusal('Журнал уже містить транзакцію. Перевірте її результат.');

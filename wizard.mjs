@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { chain, formatRaw } from './chain.mjs';
-import { Refusal } from './gateway.mjs';
+import { capRaw, Refusal } from './gateway.mjs';
 import { selectedWallet, chooseWallet, signingPair, walletFile, encryptedBackup } from './wizard-wallet.mjs';
 import { profilesAt } from './registration.mjs';
-import { prepare, broadcast, checkBlock, receipt } from './registration-flow.mjs';
+import { prepare, broadcast, checkBlock, receipt, availableRaw } from './registration-flow.mjs';
 
 export function wizardState() {
   const w = selectedWallet();
@@ -26,7 +26,11 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
       const view = await api.at(await api.rpc.chain.getFinalizedHead());
       const profiles = await profilesAt(view, wallet.address);
       const { data: funds } = await view.query.system.account(wallet.address);
-      return { profiles, free: formatRaw(funds.free) };
+      const available = availableRaw(funds);
+      const minimum = capRaw('10') + BigInt(api.consts.balances.existentialDeposit);
+      return { profiles, free: formatRaw(funds.free), available: formatRaw(available),
+        minimum: formatRaw(minimum), needsTopUp: available <= minimum };
+
     }
     if (path === 'check') {
       const record = getRecord();

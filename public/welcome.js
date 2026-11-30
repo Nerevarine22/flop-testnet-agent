@@ -1,5 +1,5 @@
 const el = id => document.getElementById(id);
-const views = ['choose', 'newWallet', 'importWallet', 'owner', 'profile', 'review', 'result'];
+const views = ['choose', 'newWallet', 'importWallet', 'owner', 'funding', 'profile', 'review', 'result'];
 let state, preview, busy = false;
 function show(view, step) {
   for (const id of views) el(id).hidden = id !== view;
@@ -73,6 +73,15 @@ async function load() {
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
 }
+function funding(available, target, includesFee) {
+  show('funding', 1);
+  el('fundingAddress').textContent = state.address;
+  el('fundingSummary').textContent = 'Доступно на гаманці: ' + available + ' тестових FLOP.';
+  el('fundingTarget').textContent = includesFee
+    ? 'Для цього імені потрібно приблизно ' + target + ' FLOP разом зі стейком, комісією та мінімальним залишком.'
+    : target ? 'Для реєстрації потрібно ' + target + ' FLOP на стейк і мінімальний залишок, плюс комісія мережі.'
+      : 'Мережа резервує 10 FLOP. Додатково потрібні кошти на комісію та мінімальний залишок.';
+}
 async function inspect() {
   const data = await action('inspect');
   if (data.profiles.length) {
@@ -81,6 +90,10 @@ async function inspect() {
     el('explanation').textContent = 'Цей гаманець уже має агента в Testnet. Можна перейти до робочої панелі.';
     rows('outcome', [['Гаманець', state.address], ...data.profiles.flatMap(p => [['Ім’я', p.name], ['DID агента', p.did], ['Статус у мережі', p.status]])]);
     el('tracking').hidden = true;
+  } else if (data.needsTopUp || (data.needsTopUp === undefined && data.free === '0')) {
+    funding(data.available ?? data.free, data.minimum, false);
+  } else if (data.needsTopUp === undefined) {
+    throw Error('Баланс оновлено. Щоб розрахувати комісію в оновленому майстрі, перезапустіть локальний сервер (Ctrl+C, потім npm start) і оновіть сторінку.');
   } else {
     show('profile', 1);
     el('funds').textContent = 'Баланс гаманця: ' + data.free + ' тестових FLOP.';
@@ -113,13 +126,13 @@ el('importWallet').onsubmit = e => { e.preventDefault(); run('Підключає
   await inspect();
 }); };
 el('inspect').onclick = el('recheck').onclick = () => run('Перевіряємо фіналізовані записи мережі…', inspect);
-el('profile').onsubmit = e => { e.preventDefault(); run('Розраховуємо комісію…', async () => {
+async function reviewName() {
   preview = await action('preview', { name: el('agentName').value.trim() });
+  if (!preview.funded) return funding(preview.available, preview.required, true);
   show('review', 2);
   rows('terms', [['Ім’я', preview.name], ['Гаманець', preview.address], ['Баланс', preview.freeFlop + ' FLOP'],
     ['Буде зарезервовано', preview.stakeFlop + ' FLOP'], ['Орієнтовна комісія', preview.estimatedFeeFlop + ' FLOP'],
     ['Потрібно доступних коштів', preview.required + ' FLOP']]);
-  el('shortfall').hidden = preview.funded;
   el('sign').hidden = !preview.funded;
   el('sign').reset();
   el('fileBox').hidden = state.signer !== 'external';
@@ -128,7 +141,17 @@ el('profile').onsubmit = e => { e.preventDefault(); run('Розраховуєм�
   el('unlock').required = state.signer !== 'legacy';
   el('external').hidden = !preview.funded || state.signer !== 'external';
   el('call').textContent = preview.callHex;
-}); };
+}
+el('profile').onsubmit = e => { e.preventDefault(); run('Розраховуємо комісію…', reviewName); };
+el('copyAddress').onclick = () => run('Копіюємо адресу…', async () => {
+  try { await navigator.clipboard.writeText(state.address); el('notice').textContent = 'Адресу скопійовано.'; }
+  catch { el('notice').textContent = 'Виділіть адресу вище й скопіюйте її вручну.'; }
+});
+el('refreshFunding').onclick = () => run('Читаємо підтверджений баланс…', async () => {
+  await inspect();
+  if (!el('profile').hidden && el('agentName').value.trim()) await reviewName();
+  if (!el('funding').hidden) el('notice').textContent = 'Підтверджений доступний баланс ще недостатній. Якщо запит уже подано, перевірте його результат у крані.';
+});
 el('change').onclick = () => { preview = null; show('profile', 1); };
 el('sign').onsubmit = e => { e.preventDefault(); run('Підписуємо та надсилаємо один раз…', async () => {
   const file = el('keyfile').files[0];
