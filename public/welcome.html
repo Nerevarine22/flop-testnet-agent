@@ -33,9 +33,12 @@
       <p id="fundingSummary"></p><p id="fundingTarget"></p>
       <small>Адреса вашого гаманця</small><code id="fundingAddress"></code>
       <button type="button" class="back" id="copyAddress">Скопіювати адресу</button>
-      <p>Відкрийте офіційний кран, підключіть у ньому цей самий гаманець і звірте адресу. Якщо кран дозволяє отримання, натисніть <strong>Request FLOP</strong> і підтвердьте запит у гаманці.</p>
-      <a class="faucet-link" href="https://faucet.flop.network/" target="_blank" rel="noreferrer">Відкрити кран Testnet ↗</a>
-      <p>Стартової видачі може не вистачити для реєстрації. <a href="https://faucet.flop.network/limits" target="_blank" rel="noreferrer">Переглянути поточні ліміти</a>.</p>
+      <ol class="funding-steps">
+        <li><strong>Отримайте стартовий 1 FLOP.</strong> Відкрийте <a class="faucet-link" href="https://faucet.flop.network/" target="_blank" rel="noreferrer">кран Testnet ↗</a>, підключіть гаманець з адресою вище й натисніть <b>Request FLOP</b>. Якщо вже отримали перший токен, переходьте до наступного кроку.</li>
+        <li><strong>Оплатіть роботу моделі з цього гаманця.</strong> Дайте моделі корисне завдання, наприклад підсумувати ваші нотатки, і оплатіть його виконання незалежному майнеру. Витрачати весь 1 FLOP за один запит не вимагається. <a href="https://github.com/Nerevarine22/flop-testnet-agent#wallet-direct-inference-with-an-existing-keystore" target="_blank" rel="noreferrer">Як оплатити зі свого гаманця ↗</a></li>
+        <li><strong>Перевірте оплату в мережі.</strong> Після відповіді моделі дочекайтеся завершення оплаченого обчислювального каналу. У <a href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">FLOPScan ↗</a> перевірте, що платіж фіналізовано, а платник — ваш гаманець. Якщо платив брокер, його витрата не підтверджує витрату вашого гаманця.</li>
+        <li><strong>Перевірте, чи доступні наступні 10 FLOP.</strong> Коли платіж підтверджено й від попередньої видачі минуло 24 години, поверніться до крана з тим самим гаманцем. Видача залежить від <a href="https://faucet.flop.network/limits" target="_blank" rel="noreferrer">поточних лімітів</a>. Після поповнення перевірте надходження нижче.</li>
+      </ol>
       <button id="refreshFunding" class="primary">Перевірити надходження</button>
     </section>
     <form id="profile" hidden><h2>Як назвати агента?</h2><p>У цього гаманця ще немає зареєстрованого профілю. Ім’я буде публічним.</p><p id="funds"></p>

@@ -24,6 +24,10 @@
 .guide dt { color: var(--muted); }
 .guide dd { margin: 0; font-weight: 600; }
 .guide .consent { font-weight: 400; }
+.funding-steps { padding-inline-start: 1.6rem; margin-block: 22px 12px; }
+.funding-steps li { padding-inline-start: .35rem; margin-block: 14px; }
+.funding-steps li::marker { color: var(--blue); font-weight: 700; }
+.funding-steps strong { display: block; }
 #notice:not(:empty) { padding: 10px; background: #f0f3fc; border-radius: 6px; }
 #notice:empty, .guide [hidden] { display: none; }
 @media (max-width: 480px) { .onboard { margin-top: 28px; } .steps { gap: 5px; } .steps li { font-size: 11px; } .guide dl { grid-template-columns: 1fr; gap: 2px; } .guide dd { margin-bottom: 7px; } }
