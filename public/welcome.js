@@ -1,6 +1,6 @@
 const el = id => document.getElementById(id);
-const views = ['choose', 'newWallet', 'importWallet', 'owner', 'funding', 'profile', 'review', 'result'];
-let state, preview, busy = false;
+const views = ['choose', 'newWallet', 'deriveWallet', 'importWallet', 'owner', 'funding', 'profile', 'review', 'result'];
+let state, preview, importingDid = false, busy = false;
 function show(view, step) {
   for (const id of views) el(id).hidden = id !== view;
   document.querySelectorAll('.steps li').forEach((node, i) => {
@@ -66,6 +66,7 @@ async function load() {
   if (!state.address) {
     show('choose', 0);
     el('fresh').hidden = Boolean(state.did);
+    el('fromDid').hidden = Boolean(state.did && !state.did.startsWith('did:key:'));
     return;
   }
   show('owner', 0);
@@ -147,12 +148,19 @@ async function inspect() {
     el('funds').textContent = 'Баланс гаманця: ' + data.free + ' тестових FLOP.';
   }
 }
-function openImport() {
+function openImport(derivedAddress = '') {
+  importingDid = Boolean(derivedAddress);
   el('importWallet').reset();
   show('importWallet', 0);
-  el('did').value = state.did || ''; el('did').readOnly = Boolean(state.address || state.did);
-  el('address').value = state.address || ''; el('address').readOnly = Boolean(state.address);
-  el('withPhrase').checked = Boolean(state.address);
+  el('importTitle').textContent = importingDid ? 'Ваша адреса FLOP за ключем DID' : 'Підключіть наявний гаманець';
+  el('importHelp').textContent = importingDid
+    ? 'Перевірте адресу. Введіть ключ цього DID для підпису або зніміть позначку, щоб підключити лише публічну адресу.'
+    : 'Введіть адресу SS58 або зареєстрований did:flop. Якщо ваш TechnoCore DID має окремий ключ, тут він зберігається як публічний ідентифікатор. Платежі підписує вибраний гаманець.';
+  el('did').value = importingDid ? el('sourceDid').value.trim() : state.did || '';
+  el('did').readOnly = importingDid || Boolean(state.address || state.did);
+  el('address').value = derivedAddress || state.address || '';
+  el('address').readOnly = importingDid || Boolean(state.address);
+  el('withPhrase').checked = Boolean(state.address || (importingDid && state.phraseImport));
   el('importOption').hidden = !state.phraseImport || Boolean(state.address);
   togglePhrase();
 }
@@ -167,9 +175,21 @@ function clearSecrets() {
 }
 window.addEventListener('pagehide', clearSecrets);
 el('withPhrase').onchange = togglePhrase;
-el('existing').onclick = el('addSigner').onclick = openImport;
-async function encryptedImport(address) {
-  if (el('importPassword').value !== el('importRepeat').value) throw Error('Паролі не збігаються.');
+el('existing').onclick = el('addSigner').onclick = () => openImport();
+el('fromDid').onclick = () => {
+  el('sourceDid').value = state.did || '';
+  el('sourceDid').readOnly = Boolean(state.did);
+  show('deriveWallet', 0);
+};
+el('deriveWallet').onsubmit = e => { e.preventDefault(); run('Обчислюємо адресу FLOP…', async () => {
+  const crypto = await walletCrypto();
+  const did = el('sourceDid').value.trim();
+  if (!/^did:key:z[1-9A-HJ-NP-Za-km-z]{46,50}$/.test(did)) throw Error('Введіть повний публічний DID Ed25519, який починається з did:key:z6Mk.');
+  const bytes = crypto.base58Decode(did.slice(9));
+  if (bytes.length !== 34 || bytes[0] !== 0xed || bytes[1] !== 0x01) throw Error('Цей DID має інший формат ключа. Для гаманця потрібен Ed25519.');
+  openImport(crypto.encodeAddress(bytes.subarray(2), 42));
+}); };
+async function walletCrypto() {
   for (const [lib, globalName] of [['util','polkadotUtil'],['util-crypto','polkadotUtilCrypto'],['keyring','polkadotKeyring']]) {
     if (window[globalName]) continue;
     await new Promise((resolve, reject) => {
@@ -181,15 +201,25 @@ async function encryptedImport(address) {
   }
   const crypto = window.polkadotUtilCrypto;
   if (!await crypto.cryptoWaitReady()) throw Error('Браузер не зміг запустити шифрування.');
+  return crypto;
+}
+async function encryptedImport(address) {
+  if (el('importPassword').value !== el('importRepeat').value) throw Error('Паролі не збігаються.');
+  const crypto = await walletCrypto();
   const phrase = el('seedWords').value.trim().normalize('NFKD').replace(/\s+/g, ' ');
-  if (!crypto.mnemonicValidate(phrase)) throw Error('Перевірте слова та їх порядок у seed-фразі.');
+  const rawSeed = /^(?:0x)?[0-9a-f]{64}$/i.test(phrase);
+  if (!rawSeed && !crypto.mnemonicValidate(phrase)) throw Error('Перевірте слова seed-фрази або введіть 32-байтовий Ed25519 seed у форматі hex.');
   const path = el('seedPath').value.trim();
+  if (path && rawSeed) throw Error('Для готового Ed25519 seed залиште шлях деривації порожнім.');
   if (path && !path.startsWith('/')) throw Error('Шлях деривації має починатися з /.');
   let expected;
   try { expected = crypto.decodeAddress(address); } catch { throw Error('Введіть публічну адресу гаманця для звірки ключа.'); }
-  for (const type of ['sr25519','ed25519']) {
+  for (const type of (rawSeed || importingDid ? ['ed25519'] : ['sr25519','ed25519'])) {
     let pair;
-    try { pair = new window.polkadotKeyring.Keyring({ type }).createFromUri(phrase + path); }
+    try {
+      const ring = new window.polkadotKeyring.Keyring({ type, ss58Format: 42 });
+      pair = rawSeed ? ring.createFromUri('0x' + phrase.replace(/^0x/i, '')) : ring.createFromUri(phrase + path);
+    }
     catch { continue; }
     try {
       if (window.polkadotUtil.u8aEq(pair.publicKey, expected)) {
@@ -198,7 +228,7 @@ async function encryptedImport(address) {
       }
     } finally { pair.lock(); }
   }
-  throw Error('Ця фраза і шлях не відновили введену адресу sr25519 або ed25519. Перевірте адресу й налаштування початкового гаманця.');
+  throw Error('Ключ не відповідає показаній адресі. Перевірте початковий ключ і, для seed-фрази, шлях деривації.');
 }
 el('download').onclick = () => run('Готуємо зашифрований файл…', async () => {
   const key = await action('backup');
