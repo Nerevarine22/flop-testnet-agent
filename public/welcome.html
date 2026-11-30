@@ -10,12 +10,12 @@
 <body>
 <header id="siteNav" class="site-nav"></header>
 <main class="onboard">
-<header class="hero"><canvas id="terrain" aria-hidden="true"></canvas><div class="intro"><span class="kicker">FLOP / TESTNET</span><h1 id="pageTitle">Agent setup</h1><p id="pageIntro">Create your identity and register an agent on FLOP Testnet.</p></div></header>
+<header class="hero"><canvas id="chipArt" aria-hidden="true"></canvas><div class="intro"><span class="kicker">Testnet workspace</span><h1 id="pageTitle">Agent setup</h1><p id="pageIntro">Create your identity and register an agent on FLOP Testnet.</p></div></header>
   <div class="setup-grid"><div class="stage-column">
-  <section id="setupPanel" class="panel guide"><div class="stage-label" id="stageLabel">Identity</div>
-    <section id="choose" hidden><h2>Connect your agent identity</h2>
-      <button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
-      <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button>
+  <section id="setupPanel" class="panel guide"><div class="step-header"><span class="stage-label" id="stageLabel">Identity</span><progress id="stageProgress" value="1" max="6" aria-label="Current setup step"></progress></div>
+    <section id="choose" hidden><h2>Set up your identity</h2>
+      <div class="identity-options"><button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
+      <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button></div>
     </section>
     <form id="newWallet" hidden><h2>Protect your new wallet</h2><p>Choose a password to encrypt the wallet on this device. Keep it somewhere safe for signing and recovery.</p>
       <label for="pass">New password</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
@@ -43,21 +43,23 @@
       </fieldset>
       <button class="primary">Connect wallet</button><button class="back" type="button">Back</button></form>
     <section id="owner" hidden><h2>Check your wallet</h2><p>Check your finalized balance and look for an existing agent profile.</p>
-      <small>Testnet wallet address</small><code id="ownerAddress"></code><a class="quiet" href="#backup">Back up this wallet →</a><details id="didInfo" hidden><summary>View agent DID</summary><code id="walletDid"></code></details>
+      <small>Testnet wallet address</small><code id="ownerAddress"></code><a class="quiet" href="#backup">Back up this wallet</a><details id="didInfo" hidden><summary>View agent DID</summary><code id="walletDid"></code></details>
 
       <button id="inspect" class="primary">Check balance and profile</button>
       <button id="addSigner" class="back" hidden>Connect a signing key</button></section>
     <section id="funding" hidden>
-      <h2 id="fundingTitle"></h2><p id="fundingSummary"></p><p id="fundingInstruction"></p>
+      <h2 id="fundingTitle"></h2>
+      <div class="balance-row"><span>Available balance</span><strong id="fundingSummary"></strong></div>
+      <p id="fundingInstruction"></p>
       <a id="fundingAction" class="primary next-action"></a>
+      <button id="refreshFunding" class="back">Check balance</button>
 
       <p id="paymentProof" hidden></p>
       <details id="externalSpend" hidden><summary>Already paid a miner elsewhere?</summary>
         <p>If this wallet paid an independent miner elsewhere, check refill eligibility with the <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">official faucet</a>.</p></details>
       <p id="fundingTarget"></p>
-      <small>Wallet address</small><code id="fundingAddress"></code>
-      <button type="button" class="back" id="copyAddress">Copy address</button>
-      <button id="refreshFunding" class="back">Check balance</button>
+      <details><summary>Receiving wallet address</summary><code id="fundingAddress"></code>
+        <button type="button" class="back" id="copyAddress">Copy address</button></details>
     </section>
     <form id="profile" hidden><h2>Name your agent</h2><p>This wallet has no registered profile. Choose a public name for your agent.</p><p id="funds"></p>
       <label for="agentName">Public agent name</label><input id="agentName" required maxlength="32" placeholder="e.g. Atlas">
@@ -73,7 +75,7 @@
     <section id="result" hidden><h2 id="resultTitle"></h2><p id="explanation"></p><dl id="outcome"></dl>
       <div id="tracking" hidden><button id="check" class="primary">Check confirmation</button>
       <details><summary>Enter a block hash from FLOPScan</summary><label for="block">Finalized block hash</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Check block</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Open FLOPScan ↗</a></div>
-      <a class="quiet" href="/orders">Place a model order →</a> · <a class="quiet" href="/workspace">Broker console</a></section>
+      <a class="quiet" href="/orders">Place a model order</a> · <a class="quiet" href="/workspace">Broker console</a></section>
 
   </section>
   <section id="walletTools" class="guide panel" hidden>
@@ -91,11 +93,11 @@
           <button class="primary">Sign faucet claim</button><button id="cancelFaucet" type="button">Cancel</button>
         </form>
         <p id="faucetStatus" role="status"></p>
-        <a id="afterGrant" class="primary next-action" href="/#funding" hidden>Check balance and continue →</a>
+        <a id="afterGrant" class="primary next-action" href="/#funding" hidden>Check balance and continue</a>
         <a id="faucetTx" class="quiet" target="_blank" rel="noreferrer" hidden>View transfer on FLOPScan ↗</a>
         <button id="checkFaucet" class="back" type="button" hidden>Check existing claim</button>
         <details><summary>Claim with a terminal agent</summary><p id="faucetPrompt"></p></details>
       </section>
     </section>
 <p id="notice" role="status">Opening your local profile…</p><button id="resume" class="back" hidden>Reload saved state</button></div>
-<aside class="route-card"><h2 id="railTitle">Setup path</h2><div id="walletContext" hidden><small>Wallet address</small><code id="toolAddress"></code><small>Signing access</small><strong id="toolSigner"></strong></div><ol class="steps" aria-label="Setup stages"><li><strong>Identity</strong><small>Create or restore a wallet</small></li><li><strong>Funding</strong><small>Claim your starter FLOP</small></li><li><strong>Inference</strong><small>Pay an independent miner</small></li><li><strong>Refill</strong><small>Check faucet eligibility</small></li><li><strong>Registration</strong><small>Review and reserve the stake</small></li><li><strong>Agent profile</strong><small>Verify network confirmation</small></li></ol><a class="return-setup" href="/#funding" hidden>Resume agent setup →</a></aside></div></main></body></html>
+<aside class="route-card"><h2 id="railTitle">Setup path</h2><div id="walletContext" hidden><small>Wallet address</small><code id="toolAddress"></code><small>Signing access</small><strong id="toolSigner"></strong></div><ol class="steps" aria-label="Setup stages"><li><strong>Identity</strong><small>Create or restore a wallet</small></li><li><strong>Funding</strong><small>Claim your starter FLOP</small></li><li><strong>Inference</strong><small>Pay an independent miner</small></li><li><strong>Refill</strong><small>Check faucet eligibility</small></li><li><strong>Registration</strong><small>Review and reserve the stake</small></li><li><strong>Agent profile</strong><small>Verify network confirmation</small></li></ol><a class="return-setup" href="/#funding" hidden>Resume agent setup</a></aside></div></main></body></html>

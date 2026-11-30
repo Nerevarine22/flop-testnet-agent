@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --paper: #f6f7f4;
+  --paper: #f5f7fa;
   --ink: #1a2233;
   --muted: #556278;
   --line: #dbe0e6;
@@ -17,16 +17,13 @@ body, h1, h2, h3, p, dl, dd, pre { margin: 0; }
 nav { height: 66px; display: flex; align-items: center; gap: 18px; }
 a { color: var(--blue); text-underline-offset: 3px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; font: 900 26px/1 Arial, sans-serif; letter-spacing: -.07em; }
-.brand i { width: 24px; height: 24px; background: var(--blue); clip-path: polygon(0 0,100% 0,85% 26%,30% 26%,30% 40%,73% 40%,58% 66%,30% 66%,30% 100%,0 100%); }
 .product { border-left: 1px solid var(--line); padding-left: 18px; color: var(--muted); }
 .docs { margin-left: auto; color: var(--ink); text-decoration: none; font-weight: 600; }
 a:hover { text-decoration: underline; }
 .hero { isolation: isolate; position: relative; overflow: hidden; padding: 36px 40px; margin-block: 28px 22px; border-radius: 16px; background: #2039a6; color: white; }
-#terrain { position: absolute; inset: 0 0 0 auto; height: 100%; width: 50%; z-index: -1; mask-image: linear-gradient(90deg, transparent, black 23%); }
 .intro { max-width: 58%; }
 .kicker, .group-title, .count { font: 600 11px/1.4 var(--mono); letter-spacing: .11em; }
-.kicker { color: #d7f5a9; display: inline-flex; gap: 9px; align-items: center; }
-.kicker b { width: 8px; height: 8px; background: currentColor; }
+.kicker { color: #b4eafa; display: inline-flex; gap: 9px; align-items: center; }
 h1 { margin: 10px 0 6px; font-size: clamp(36px, 4.2vw, 62px); letter-spacing: -.055em; line-height: 1.08; font-weight: 650; }
 .intro p { color: #e1e8ff; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -34,7 +31,7 @@ h1 { margin: 10px 0 6px; font-size: clamp(36px, 4.2vw, 62px); letter-spacing: -.
 .panel-head { display: flex; align-items: center; gap: 11px; margin-bottom: 22px; }
 .icon { width: 33px; height: 33px; flex: none; display: grid; place-items: center; border-radius: 8px; font: bold 20px/1 var(--mono); }
 .prompt-icon { color: #304aca; background: #ebeeff; }
-.net-icon { color: #286947; background: #e4f1dd; font-size: 27px; }
+.net-icon { color: #246385; background: #def2fb; font-size: 27px; }
 .log-icon { background: #ebedf1; font-size: 24px; }
 h2 { font-size: 22px; letter-spacing: -.04em; line-height: 1.18; font-weight: 650; }
 button, textarea, select, input { font: inherit; }
@@ -43,7 +40,7 @@ button { border: 0; border-radius: 7px; font-weight: 650; }
 button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 3px solid #4868e6; outline-offset: 3px; }
 form > label { display: block; margin-bottom: 6px; font-weight: 600; }
-textarea, select { width: 100%; display: block; padding: 10px 12px; background: #fcfdfb; color: var(--ink); border: 1px solid #b8c0cb; border-radius: 7px; margin-bottom: 16px; }
+textarea, select { width: 100%; display: block; padding: 10px 12px; background: #fbfcff; color: var(--ink); border: 1px solid #b8c0cb; border-radius: 7px; margin-bottom: 16px; }
 textarea { min-height: 106px; resize: vertical; }
 textarea::placeholder, select:disabled { color: var(--muted); opacity: 1; }
 .confirm { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; cursor: pointer; }
@@ -63,7 +60,7 @@ small { display: block; font-size: 13px; font-weight: 400; }
 .status-row dt { flex: none; color: var(--muted); }
 .status-row dd { text-align: right; overflow-wrap: anywhere; }
 .good, .pending { font-size: 12px; border-radius: 4px; padding: 2px 7px; }
-.good { color: #254d34; background: #e4f1dd; }
+.good { color: #145473; background: #def2fb; }
 .pending { color: #5d5260; background: #f4f0f2; }
 .public-id { font: 12px/1.6 var(--mono); }
 details { padding-top: 14px; }
@@ -93,7 +90,6 @@ footer { padding: 22px 0 30px; display: flex; justify-content: space-between; ga
   .product { padding-left: 10px; font-size: 13px; }
   .hero { margin-top: 16px; padding: 24px 20px; }
   .intro { max-width: 100%; }
-  #terrain { opacity: .4; width: 44%; }
   .intro p { max-width: 29ch; font-size: 14px; }
   .panel { padding: 18px; }
   .actions { align-items: flex-start; flex-direction: column; gap: 8px; }

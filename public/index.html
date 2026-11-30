@@ -10,7 +10,7 @@
 <body>
   <header id="siteNav" class="site-nav"></header>
   <main class="onboard broker">
-    <header class="hero"><canvas id="terrain" aria-hidden="true"></canvas><div class="intro"><span class="kicker">FLOP / TESTNET</span><h1 id="pageTitle">Broker console</h1><p id="pageIntro">Use your gateway allowance to run inference with a broker-issued key.</p></div></header>
+    <header class="hero"><canvas id="chipArt" aria-hidden="true"></canvas><div class="intro"><span class="kicker">Testnet workspace</span><h1 id="pageTitle">Broker console</h1><p id="pageIntro">Use your gateway allowance to run inference with a broker-issued key.</p></div></header>
     <div class="workspace">
       <section class="panel composer">
         <div class="panel-head"><span aria-hidden="true" class="icon prompt-icon">›_</span><h2>Inference console</h2></div>
@@ -24,14 +24,14 @@
           <button id="preview" type="button" disabled>Preview model &amp; cost</button>
           <p class="footnote" id="quote" role="status">Preview sends your prompt for model discovery or a cost estimate.</p>
           <label class="confirm"><input id="confirm" type="checkbox"><span>Authorize this single request<small>Up to 128 output tokens. Gateway charges may apply.</small></span></label>
-          <div class="actions"><button id="send" type="submit" disabled>Send request <span aria-hidden="true">↗</span></button><span id="hint" role="status">Checking connection…</span></div>
+          <div class="actions"><button id="send" type="submit" disabled>Send request</button><span id="hint" role="status">Checking connection…</span></div>
         </form>
         <section class="response" id="response" hidden><h3>Response</h3><pre id="output" aria-live="polite"></pre></section>
       </section>
       <aside class="panel connection">
         <div class="panel-head"><span aria-hidden="true" class="icon net-icon">⌁</span><h2>Connection</h2><button id="refresh" type="button">Refresh</button></div>
         <div id="status" aria-live="polite"><p class="muted">Checking public services…</p></div>
-        <a href="/">Open registration guide →</a>
+        <a href="/">Open registration guide</a>
         <p><a href="/#backup">Wallet recovery file</a> · <a href="/#agentFaucet">Agent faucet</a></p>
       </aside>
     </div>

@@ -10,9 +10,10 @@
 <body>
 <header id="siteNav" class="site-nav"></header>
 <main class="onboard">
-<header class="hero"><canvas id="terrain" aria-hidden="true"></canvas><div class="intro"><span class="kicker">FLOP / TESTNET</span><h1 id="pageTitle">Model orders</h1><p id="pageIntro">Send work to an independent miner and track the payment from your wallet.</p></div></header>
+<header class="hero"><canvas id="chipArt" aria-hidden="true"></canvas><div class="intro"><span class="kicker">Testnet workspace</span><h1 id="pageTitle">Model orders</h1><p id="pageIntro">Send work to an independent miner and track the payment from your wallet.</p></div></header>
 <div class="order-tabs" aria-label="Order views"><a id="newTab" href="/orders">New order</a><a id="historyTab" href="#history">Order history</a></div>
   <p id="notice" role="status">Loading wallet and orders…</p>
+  <section class="guide panel" id="connect" hidden><h2>Connect a wallet</h2><p>Connect the paying wallet in Agent setup to place an order.</p><a class="next-action" href="/">Open agent setup</a></section>
   <section class="guide panel" id="directory" aria-labelledby="minerTitle">
     <div class="stage-label">Step 1 of 3</div><h2 id="minerTitle">Choose a miner</h2>
     <label for="minerChoice">Miner and model</label>
@@ -21,7 +22,6 @@
     <dl id="minerDetails" hidden></dl>
     <button type="button" class="back" id="refreshMiners">Refresh miners</button>
   </section>
-  <section class="guide panel" id="connect" hidden><h2>Connect a wallet</h2><p>Connect the paying wallet in Agent setup to place an order.</p><a href="/">Open agent setup →</a></section>
   <form class="guide panel" id="compose" hidden>
     <div class="stage-label">Step 2 of 3</div><h2>Define the task</h2>
     <details id="taskGenerator">

@@ -143,7 +143,7 @@ function addNextStep(article, r) {
   if (!paid && r.reply === undefined) return;
   article.append(node('h4', "Next step"));
   if (paid) {
-    const next = node('a', "Check balance and continue setup →");
+    const next = node('a', "Check balance and continue setup");
     next.href = '/#funding';
     article.append(node('p', "Payment is finalized. Check the wallet balance to review your stake or request a faucet refill if eligible."), next);
   } else if (terminal(r)) {
@@ -196,7 +196,9 @@ function draw() {
       article.append(links);
     }
     if (r.reply !== undefined) {
-      article.append(node('h4', "Model reply"), node('p', r.reply.trim()));
+      const reply = node('p', r.reply.trim());
+      reply.className = 'model-reply';
+      article.append(node('h4', "Model reply"), reply);
       if (r.receiptRoot) article.append(node('p', "The SDK verified the signed receipt and response hash. The text is stored locally. FLOPScan shows the public channel settlement."));
       if (r.finishReason === 'length') article.append(node('p', "The model reached its output limit" +
         (r.completionTokens ? ' (' + r.completionTokens + " tokens)" : '') + ". This is the complete reply received. Choose a larger limit for a separate order if you need more detail."));

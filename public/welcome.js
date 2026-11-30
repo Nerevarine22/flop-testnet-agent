@@ -4,6 +4,7 @@ let state, preview, importingDid = false, busy = false;
 function show(view, step) {
   for (const id of views) el(id).hidden = id !== view;
   el('stageLabel').textContent = 'Step ' + (step + 1) + ' of 6';
+  el('stageProgress').value = step + 1;
   document.querySelectorAll('.steps li').forEach((node, i) => {
     if (i === step) node.setAttribute('aria-current', 'step');
     else node.removeAttribute('aria-current');
@@ -147,25 +148,25 @@ async function funding(available, target, includesFee) {
   if (paid) {
     step = 3; title = "Check your faucet refill";
     instruction = "Your miner payment is confirmed. If you previously received a starter grant, the faucet checks your spend and 24-hour cooldown for a 10 FLOP refill. A wallet funded by transfer can request its first 1 FLOP grant.";
-    label = "Open faucet →"; href = faucet;
+    label = "Open faucet"; href = faucet;
   } else if (!orders || pending) {
     step = 2; title = "Check the existing payment";
     instruction = pending ? "Open your order to check settlement. Return here once the network finalizes the payment." :
       "Order history is unavailable. Check your existing order before authorizing another payment.";
-    label = "View order history →"; href = '/orders#history';
+    label = "View order history"; href = '/orders#history';
   } else if (available === '0') {
     step = 1; title = "Fund your wallet";
     instruction = "Review the recipient in the faucet and sign the claim. Check your balance after the transfer.";
-    label = "Open faucet →"; href = faucet;
+    label = "Open faucet"; href = faucet;
   } else {
     step = 2; title = "Run your first inference";
     instruction = "Choose an independent miner and give it a task. You can spend part of the starter grant. Leave enough FLOP for network fees.";
-    label = "Choose a miner →"; href = '/orders';
+    label = "Choose a miner"; href = '/orders';
   }
   el('fundingTitle').textContent = title;
   show('funding', step);
   el('fundingAddress').textContent = state.address;
-  el('fundingSummary').textContent = "Available balance · " + available + ' FLOP.';
+  el('fundingSummary').textContent = available + ' FLOP';
   el('fundingInstruction').textContent = instruction;
   const link = el('fundingAction');
   link.textContent = label; link.href = href; link.target = '_self'; link.rel = 'noreferrer';
