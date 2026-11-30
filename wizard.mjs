@@ -20,7 +20,7 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
     if (path === 'wallet') { await chooseWallet(data); return wizardState(); }
     if (path === 'signer') { attachSigner(data); return wizardState(); }
     const wallet = getWallet();
-    if (!wallet.address) throw new Refusal('Спочатку підключіть гаманець.');
+    if (!wallet.address) throw new Refusal("Connect a wallet first.");
     if (path === 'backup') return encryptedBackup(wallet);
     const api = await connect();
     if (path === 'inspect') {
@@ -35,10 +35,10 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
     }
     if (path === 'check') {
       const record = getRecord();
-      if (!record || record.address !== wallet.address) throw new Refusal('Немає транзакції цього гаманця.');
+      if (!record || record.address !== wallet.address) throw new Refusal("No transaction recorded for this wallet.");
       if (record.outcome !== 'unknown') return record;
       if (data.block) {
-        if (!/^0x[0-9a-f]{64}$/i.test(data.block)) throw new Refusal('Перевірте хеш блока.');
+        if (!/^0x[0-9a-f]{64}$/i.test(data.block)) throw new Refusal("Check the block hash.");
         return await checkBlock(api, record, data.block) || record;
       }
       if (!cursor || cursor.hash !== record.hash) cursor = { hash: record.hash, height: record.from + 1 };
@@ -51,7 +51,7 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
       }
       return record;
     }
-    if (getRecord()) throw new Refusal('Є запис про попередню транзакцію. Спочатку перевірте результат.');
+    if (getRecord()) throw new Refusal("A previous transaction is recorded. Check its outcome first.");
     if (path === 'preview') {
       approval = null;
       const details = await plan(api, wallet.address, data.name, '10');
@@ -60,14 +60,14 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
       if (shown.funded) approval = { ...shown, id, until: now() + 300000 };
       return { ...shown, id: shown.funded ? id : null };
     }
-    if (path !== 'submit') throw new Refusal('Невідома дія.');
+    if (path !== 'submit') throw new Refusal("Unknown action.");
     const reviewed = approval;
     approval = null;
     if (data.confirm !== true || !reviewed || data.id !== reviewed.id || now() >= reviewed.until || reviewed.address !== wallet.address)
-      throw new Refusal('Заново перегляньте умови та підтвердьте реєстрацію.');
+      throw new Refusal("Review the terms again and confirm registration.");
     const details = await plan(api, wallet.address, reviewed.name, reviewed.stakeFlop);
     if (!details.funded || details.callHex !== reviewed.callHex || reviewed.estimatedFeeFlop !== details.estimatedFeeFlop)
-      throw new Refusal('Баланс або умови змінилися. Оновіть розрахунок і перевірте його ще раз.');
+      throw new Refusal("Balance or terms changed. Refresh the estimate and review it again.");
     const pair = await unlock(wallet, data.password, data.keyfile);
     try { return await submit(api, details, pair); } finally { pair.lock(); }
   };

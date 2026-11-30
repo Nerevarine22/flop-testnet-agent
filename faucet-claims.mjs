@@ -10,14 +10,14 @@ import { selectedWallet, signingPair } from './wizard-wallet.mjs';
 export async function faucetRules() {
   const read = async path => {
     const response = await fetch(profile.faucet + path, { redirect: 'error', signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Refusal('Кран тимчасово недоступний (HTTP ' + response.status + ').');
+    if (!response.ok) throw new Refusal("Faucet temporarily unavailable (HTTP " + response.status + ').');
     return response.json();
   };
   const [chain, limits] = await Promise.all([read('/chain'), read('/limits')]);
   const agent = limits.faucet?.agent;
   if (chain.network !== 'testnet' || chain.genesisHash !== genesis || limits.network !== 'testnet' ||
       limits.claimService?.genesisHash !== genesis || agent?.claimPath !== '/v1/testnet/agent-claims')
-    throw new Refusal('Кран не підтвердив мережу FLOP Testnet.');
+    throw new Refusal("The faucet could not confirm FLOP Testnet.");
   return { open: limits.faucet.status === 'open' && !limits.signingHeld && !limits.stale,
     status: limits.faucet.status, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds };
 }
@@ -30,7 +30,7 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
   function record(address) {
     if (!existsSync(file)) return null;
     const row = JSON.parse(readFileSync(file, 'utf8'));
-    if (row.address !== address) throw new Refusal('Збережений запит крана належить іншому гаманцю.');
+    if (row.address !== address) throw new Refusal("The saved claim belongs to a different wallet.");
     return row;
   }
   function save(row) {
@@ -51,7 +51,7 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
       return row.signature;
     } });
     if (checking && (!result.success || (row.txHash && result.txHash !== row.txHash))) {
-      return { ...summary(row), detail: result.reason || result.error || 'Статус ще не підтверджено.' };
+      return { ...summary(row), detail: result.reason || result.error || "Status is still unconfirmed." };
     }
     const status = result.success ? (result.transferStatus || 'accepted') : result.outcome === 'refused' ? 'refused' : 'unknown';
     const updated = { ...row, status, txHash: result.txHash, amount: result.amount,
@@ -65,29 +65,29 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     current(address) { return address ? summary(record(address)) : null; },
     async preview() {
       const w = wallet();
-      if (!w.address) throw new Refusal('Спочатку підключіть гаманець.');
+      if (!w.address) throw new Refusal("Connect a wallet first.");
       const row = record(w.address);
       if (pending(row)) return { previous: summary(row) };
       const terms = await rules();
-      if (!terms.open) throw new Refusal('Кран зараз не видає токени. Стан: ' + terms.status);
+      if (!terms.open) throw new Refusal("The faucet is not issuing tokens. Current status: " + terms.status);
       const nonce = String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
       approval = { address: w.address, nonce, expires: Date.now() + 120000, terms };
       return { address: w.address, nonce, terms };
     },
     async submit(input) {
       const w = wallet(), row = record(w.address);
-      if (input.confirm !== true || input.address !== w.address) throw new Refusal('Підтвердьте запит для вибраної адреси.');
+      if (input.confirm !== true || input.address !== w.address) throw new Refusal("Confirm the claim for the selected address.");
       if (row && input.nonce === row.nonce) return summary(row);
       const draft = approval;
       if (!draft || draft.nonce !== input.nonce || draft.address !== w.address || draft.expires < Date.now() || pending(row))
-        throw new Refusal('Оновіть умови крана перед підписом.');
+        throw new Refusal("Refresh the faucet terms before signing.");
       approval = undefined;
       const current = await rules();
-      if (!current.open || JSON.stringify(current) !== JSON.stringify(draft.terms)) throw new Refusal('Умови крана змінилися. Перевірте їх ще раз.');
+      if (!current.open || JSON.stringify(current) !== JSON.stringify(draft.terms)) throw new Refusal("Faucet terms changed. Review them again.");
       const pair = await unlock(w, input.password);
       let request;
       try {
-        if (!Buffer.from(pair.publicKey).equals(Buffer.from(decodeAddress(w.address)))) throw new Refusal('Ключ не відповідає адресі гаманця.');
+        if (!Buffer.from(pair.publicKey).equals(Buffer.from(decodeAddress(w.address)))) throw new Refusal("The key does not match the wallet address.");
         const signature = pair.sign(Buffer.from(d10AgentClaimMessage(w.address, draft.nonce)));
         request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'), status: 'unknown' };
       } finally { pair.lock(); }
@@ -96,7 +96,7 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     },
     async check(input) {
       const row = record(wallet().address);
-      if (!row || row.nonce !== input.nonce) throw new Refusal('Оновіть сторінку, щоб перевірити збережений запит.');
+      if (!row || row.nonce !== input.nonce) throw new Refusal("Refresh the page to check the saved claim.");
       return pending(row) ? send(row, true) : summary(row);
     }
   };

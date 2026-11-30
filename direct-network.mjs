@@ -15,7 +15,7 @@ function minerEndpoint(value) {
     url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/' ||
         !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(url.hostname) || /\.(localhost|local|internal|test)$/i.test(url.hostname)) throw Error();
-  } catch { throw new Refusal('Введіть публічну HTTPS-адресу служби майнера без шляху або пароля.'); }
+  } catch { throw new Refusal("Enter a public HTTPS miner endpoint without a path or password."); }
   return url.origin;
 }
 
@@ -37,8 +37,8 @@ export async function discoverMiner(input, listing) {
     if (matches.length !== 1 || (input.model && input.model !== matches[0].id) ||
         (input.miner && !same(input.miner, offer.miner))) throw Error();
     return { ...input, miner: offer.miner, model: matches[0].id };
-  } catch { throw new Refusal(listing ? 'Майнер не підтвердив актуальну пропозицію для цієї моделі. Оновіть список або виберіть іншого майнера.' :
-    'Не вдалося автоматично визначити майнера й модель. Відкрийте ручне введення та вкажіть дані від оператора.'); }
+  } catch { throw new Refusal(listing ? "The miner did not confirm a current offer for this model. Refresh the directory or choose another miner." :
+    "Could not match the miner and model automatically. Use the operator details under manual entry."); }
 }
 
 export async function resolveTask(input, address, directory = minerDirectory, discover = discoverMiner) {
@@ -51,16 +51,16 @@ export async function resolveTask(input, address, directory = minerDirectory, di
 export function directInput(input, address) {
   const { prompt, model, miner, cap } = input;
   const maxTokens = input.maxTokens === undefined ? 128 : input.maxTokens;
-  if (![128, 512, 1024, 2048].includes(maxTokens)) throw new Refusal('Оберіть довжину відповіді зі списку.');
-  if (!address) throw new Refusal('Спочатку підключіть гаманець у майстрі.');
+  if (![128, 512, 1024, 2048].includes(maxTokens)) throw new Refusal("Select an output limit from the list.");
+  if (!address) throw new Refusal("Connect a wallet in Agent setup first.");
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000)
-    throw new Refusal('Введіть завдання довжиною до 8000 символів.');
-  if (typeof model !== 'string' || !/^[\w./-]{1,160}$/.test(model)) throw new Refusal('Введіть точну назву моделі майнера.');
+    throw new Refusal("Enter a task of up to 8000 characters.");
+  if (typeof model !== 'string' || !/^[\w./-]{1,160}$/.test(model)) throw new Refusal("Enter the exact model name from the miner.");
   try {
     if (typeof miner !== 'string' || decodeAddress(miner).length !== 32 || same(miner, address)) throw Error();
-  } catch { throw new Refusal('Введіть публічну адресу незалежного майнера.'); }
+  } catch { throw new Refusal("Enter the public address of an independent miner."); }
   const endpoint = minerEndpoint(input.endpoint);
-  if (!capRaw(cap)) throw new Refusal('Введіть додатну суму для цього сеансу.');
+  if (!capRaw(cap)) throw new Refusal("Enter a positive session amount.");
   return { address, miner, model, endpoint, cap, prompt: prompt.trim(), maxTokens };
 }
 
@@ -69,7 +69,7 @@ async function probe(endpoint) {
     const r = await fetch(endpoint + '/session/info', { redirect: 'error', signal: AbortSignal.timeout(8000) });
     await r.body?.cancel();
     if (r.status !== 401 || !/^[0-9a-f]{64}$/.test(r.headers.get('x-flop-session-challenge') || '')) throw Error();
-  } catch { throw new Refusal('Служба майнера не відповіла на перевірку платного сеансу. Перевірте HTTPS-адресу в оператора.'); }
+  } catch { throw new Refusal("The miner did not answer the paid-session check. Verify the HTTPS endpoint with the operator."); }
 }
 
 function options(order, api, signer) {
@@ -79,7 +79,7 @@ function options(order, api, signer) {
 
 // This hook is called by the SDK before it creates an intent or submits any extrinsic.
 async function terms(api, order, method, args) {
-  if (order.modelHash && hex(args[1]) !== order.modelHash) throw new Refusal('Ідентифікатор моделі в Testnet змінився. Оновіть список.');
+  if (order.modelHash && hex(args[1]) !== order.modelHash) throw new Refusal("The Testnet model identifier changed. Refresh the list.");
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
   const [capacity, account, header] = await Promise.all([
@@ -87,17 +87,17 @@ async function terms(api, order, method, args) {
     view.query.system.account(order.address), api.rpc.chain.getHeader(head)
   ]);
   const info = await api.tx.computeChannel[method](...args).paymentInfo(order.address, { nonce: account.nonce });
-  if (!capacity?.fits) throw new Refusal('У майнера зараз немає вільної підтвердженої потужності.');
+  if (!capacity?.fits) throw new Refusal("The miner has no verified spare capacity.");
   const floor = capacity.rate * BigInt(args[6].max_duration) * BigInt(view.consts.computeChannel.unconsentedReservationTariff);
   const escrow = capRaw(order.cap);
   if (escrow < floor || escrow < BigInt(view.consts.computeChannel.basePerTurn))
-    throw new Refusal('Для цього майнера замала сума. Мінімум для відкриття та базової плати — ' +
+    throw new Refusal("The session amount is too low. The minimum for opening and base charges is " +
       formatRaw(floor > BigInt(view.consts.computeChannel.basePerTurn) ? floor : view.consts.computeChannel.basePerTurn) + ' FLOP.');
   const fee = BigInt(info.partialFee);
   const feeCeiling = fee + (fee + 9n) / 10n;
   const frozen = BigInt(account.data.frozen), keepAlive = BigInt(view.consts.balances.existentialDeposit);
   const available = BigInt(account.data.free) - (frozen > keepAlive ? frozen : keepAlive);
-  if (available < escrow + feeCeiling) throw new Refusal('На гаманці бракує доступних FLOP для суми сеансу та комісії відкриття.');
+  if (available < escrow + feeCeiling) throw new Refusal("Insufficient available FLOP for the escrow and opening fee.");
   return { fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: header.number.toNumber(),
     identity: [hex(args[1]), hex(args[2]), hex(args[3]), args[4]].join('/') };
 }
@@ -113,7 +113,7 @@ export async function previewDirect(order) {
       throw stop;
     } });
   } catch (e) {
-    if (e !== stop) throw e instanceof Refusal ? e : new Refusal('Testnet не підтвердив калібрування майнера або однозначну версію моделі. Перевірте їх в оператора.');
+    if (e !== stop) throw e instanceof Refusal ? e : new Refusal("Testnet could not confirm the miner calibration or a unique model version. Check with the operator.");
   }
   if (!quote) throw Error('No verified quote');
   return quote;
@@ -126,7 +126,7 @@ async function signingChain() {
     await provider.connect();
     const api = await Promise.race([
       ApiPromise.create({ provider, noInitWarn: true, throwOnConnect: true }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Refusal('Немає зв’язку з Testnet. Перевірте з’єднання.')), 20000); })
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Refusal("Testnet is unreachable. Check your connection.")), 20000); })
     ]);
     if (api.genesisHash.toHex() !== genesis) throw Error('Unexpected network');
     return api;
@@ -143,7 +143,7 @@ export async function performDirect(order, pair, save) {
       beforeOpen: async (method, args) => {
         const fresh = await terms(api, order, method, args);
         if (Date.now() >= order.expires || fresh.identity !== order.identity || BigInt(fresh.feeRaw) > BigInt(order.feeCeiling))
-          throw new Refusal('Умови змінилися. Розрахуйте суму ще раз.');
+          throw new Refusal("Terms changed. Request a fresh estimate.");
         save({ startBlock: fresh.startBlock });
       },
       onPrepared: async ({ channelId }) => save({ channelId, phase: 'opening' }),
@@ -228,7 +228,7 @@ export async function finalizeDirect(row, pair, save) {
   try {
     const state = await checkDirect(row);
     if (!state.finalizeFee || BigInt(state.finalizeFee) > BigInt(row.finalizeFee))
-      throw new Refusal('Стан каналу або комісія змінилися. Оновіть перевірку.');
+      throw new Refusal("Channel state or fee changed. Check again.");
     const tx = api.tx.computeChannel.finalize(row.channelId);
     await tx.signAsync(pair);
     save({ finalizeAttempt: tx.hash.toHex(), finalizeFee: null });

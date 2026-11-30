@@ -42,7 +42,7 @@ test('wallet order requires consent and sends the reviewed task once across conc
   const afterRestart = createOrders(directory, deps);
   assert.equal((await afterRestart.submit(confirm)).id, id);
   const next = await afterRestart.quote(task);
-  await assert.rejects(afterRestart.submit({ id: next.id, confirm: true }), /попереднього/);
+  await assert.rejects(afterRestart.submit({ id: next.id, confirm: true }), /previous order/);
   finish(); await tick();
   assert.equal(orders.list()[0].phase, 'answered');
   assert.equal(orders.list()[0].reply, 'Verified output');
@@ -60,7 +60,7 @@ test('wrong wallet refuses before ordering; an ambiguous funded session only per
     inspect: async row => { assert.equal(row.channelId, channelId); return paid ? { phase: 'paid', evidence: { payerMatches: true } } : {}; }
   });
   const { id } = await orders.quote(task);
-  await assert.rejects(orders.submit({ id, confirm: true }), /іншій адресі/);
+  await assert.rejects(orders.submit({ id, confirm: true }), /different address/);
   assert.deepEqual(orders.list(), []);
   wrong = false;
   await orders.submit({ id, confirm: true }); await tick();

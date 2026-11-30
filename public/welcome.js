@@ -3,6 +3,7 @@ const views = ['choose', 'newWallet', 'deriveWallet', 'importWallet', 'owner', '
 let state, preview, importingDid = false, busy = false;
 function show(view, step) {
   for (const id of views) el(id).hidden = id !== view;
+  el('stageLabel').textContent = 'Step ' + (step + 1) + ' of 6';
   document.querySelectorAll('.steps li').forEach((node, i) => {
     if (i === step) node.setAttribute('aria-current', 'step');
     else node.removeAttribute('aria-current');
@@ -32,51 +33,76 @@ async function action(path, data = {}) {
 }
 async function run(message, fn) {
   if (busy) return;
+  const hash = location.hash;
   busy = true;
+  el('notice').classList.add('working');
   document.querySelectorAll('.guide button').forEach(b => { b.disabled = true; });
   el('notice').textContent = message;
-  try { await fn(); }
+  try {
+    await fn();
+    if (el('notice').textContent === message) el('notice').textContent = '';
+  }
   catch (error) {
-    el('notice').textContent = error instanceof TypeError ? 'Зв’язок перервано. Відновіть стан, щоб побачити останній збережений крок.' : error.message;
+    el('notice').textContent = error instanceof TypeError ? "Connection interrupted. Reload the saved state to continue." : error.message;
     el('resume').hidden = false;
   } finally {
     busy = false;
+    el('notice').classList.remove('working');
     document.querySelectorAll('.guide button').forEach(b => { b.disabled = false; });
+    if (location.hash !== hash) routeChanged();
   }
 }
 function terminal(record) {
-  show('result', 5);
   const ok = record.outcome === 'registered', failed = record.outcome === 'failed';
-  el('resultTitle').textContent = ok ? 'Реєстрацію підтверджено' : failed ? 'Мережа відхилила транзакцію' : 'Очікуємо підтвердження мережі';
-  el('explanation').textContent = ok ? 'Профіль агента підтверджено у фіналізованому блоці.' : failed ?
-    'Реєстрація не відбулася. Комісію могли стягнути. Збережіть хеш для перевірки.' :
-    'Хеш збережено. Перевірка нижче лише читає фіналізовані блоки. Повторно підписувати не потрібно.';
-  const facts = [['Гаманець', record.address], ['Ім’я', record.name], ['Транзакція', record.hash]];
-  if (ok) facts.push(['DID агента', record.did], ['ID профілю', record.id]);
-  if (record.block) facts.push(['Блок', record.block]);
+  show('result', ok ? 5 : 4);
+  el('resultTitle').textContent = ok ? "Agent registered" : failed ? "Registration declined" : "Waiting for network finality";
+  el('explanation').textContent = ok ? "Your agent profile is confirmed in a finalized block." : failed ?
+    "Registration failed. A network fee may have been charged. Keep the transaction hash for your records." :
+    "Your transaction hash is saved. Check finalized blocks below to track the original submission.";
+  const facts = [["Wallet", record.address], ["Agent name", record.name], ["Transaction", record.hash]];
+  if (ok) facts.push(["Agent DID", record.did], ["Profile ID", record.id]);
+  if (record.block) facts.push(["Block", record.block]);
   rows('outcome', facts);
   el('tracking').hidden = ok || failed;
+  el('resultTitle').classList.toggle('pending-state', !ok && !failed);
 }
-async function load() {
+async function load(resume = false) {
   const r = await fetch('/api/setup');
-  if (!r.ok) throw Error('Не вдалося відкрити налаштування.');
+  if (!r.ok) throw Error("Could not load the local profile.");
   state = await r.json();
   showFaucetClaim(state.faucetClaim);
-  el('walletTools').hidden = el('toolLinks').hidden = !state.address;
-  el('faucetPrompt').textContent = 'Перевір умови крана FLOP Testnet для адреси ' + state.address + ' командою npm run faucet' +
-    (state.faucetProfile ? ' з параметром --profile для папки ' + state.faucetProfile : ' для активного профілю') +
-    '. Покажи суму за правилами крана. Подай один запит після мого підтвердження та перевір фіналізацію.';
-  el('backup').hidden = !state.wizardKey;
-  el('toolLinks').querySelector('a').hidden = !state.wizardKey;
-  el('exportSeed').hidden = !state.did?.startsWith('did:key:z6Mk');
-  if (['#backup','#agentFaucet'].includes(location.hash) && state.address)
-    requestAnimationFrame(() => el(location.hash.slice(1)).scrollIntoView());
+  const tool = ['#backup','#agentFaucet'].includes(location.hash) && state.address ? location.hash.slice(1) : null;
+  el('walletTools').hidden = !tool;
+  el('setupPanel').hidden = Boolean(tool);
+  document.querySelector('.return-setup').hidden = !tool;
+  document.querySelector('.steps').hidden = Boolean(tool);
+  el('railTitle').textContent = tool ? 'Connected wallet' : 'Setup path';
+  el('walletContext').hidden = !tool;
+  el('toolAddress').textContent = state.address;
+  el('toolSigner').textContent = state.signer === 'external' ? 'External signer' : 'Local signer';
+  el('pageTitle').textContent = tool === 'backup' ? 'Recovery files' : tool ? 'Testnet faucet' : 'Agent setup';
+  el('pageIntro').textContent = tool === 'backup' ? 'Save a recovery file for this wallet on your device.' : tool ?
+    'Request test tokens for the connected wallet and track your transfer.' : 'Create your identity and register an agent on FLOP Testnet.';
+  el('faucetPrompt').textContent = "Check the FLOP Testnet faucet rules for wallet " + state.address + " using npm run faucet" +
+    (state.faucetProfile ? " with --profile pointing to " + state.faucetProfile : " for the active profile") +
+    ". Show the eligible grant. Submit one claim after my approval and check finality.";
+  el('backup').hidden = tool !== 'backup';
+  el('download').hidden = !state.wizardKey;
+  el('backupHint').hidden = state.wizardKey;
+  el('agentFaucet').hidden = tool !== 'agentFaucet';
+  el('exportSeed').hidden = !state.wizardKey || !state.did?.startsWith('did:key:z6Mk');
+  if (tool) {
+    el('notice').textContent = '';
+    el('resume').hidden = true;
+    return;
+  }
   if (location.hash === '#signer' && state.phraseImport && state.address && state.signer === 'external') return openImport();
   if (state.record) return terminal(state.record);
   if (!state.address) {
     show('choose', 0);
     el('fresh').hidden = Boolean(state.did);
     el('fromDid').hidden = Boolean(state.did && !state.did.startsWith('did:key:'));
+    if (location.hash === '#agentFaucet' || location.hash === '#backup') el('notice').textContent = 'Connect an identity to use this wallet tool.';
     return;
   }
   show('owner', 0);
@@ -84,8 +110,17 @@ async function load() {
   el('addSigner').hidden = !state.phraseImport || state.signer !== 'external';
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
-  if (location.hash === '#funding') await inspect();
+  if (location.hash === '#funding' || (resume === true && !location.hash)) {
+    el('notice').textContent = 'Checking your finalized balance and agent profile…';
+    await inspect();
+  }
 }
+function routeChanged() {
+  if (busy) return;
+  clearSecrets();
+  run('Opening workspace…', () => load(true));
+}
+window.addEventListener('hashchange', routeChanged);
 function registrationGap(available, target, includesFee) {
   if (!target) return '';
   const raw = amount => {
@@ -93,11 +128,11 @@ function registrationGap(available, target, includesFee) {
     return BigInt(whole + fraction.padEnd(18, '0'));
   };
   const gap = raw(target) - raw(available);
-  if (gap <= 0n) return 'Для реєстрації ще потрібно покрити комісію мережі.';
+  if (gap <= 0n) return "Leave enough FLOP for the registration fee.";
   const digits = gap.toString().padStart(19, '0');
   const amount = (digits.slice(0, -18) + '.' + digits.slice(-18)).replace(/0+$/, '').replace(/\.$/, '');
-  return includesFee ? 'За оцінкою комісії, для реєстрації бракує ' + amount + ' FLOP.' :
-    'Для реєстрації бракує ' + amount + ' FLOP плюс комісія мережі.';
+  return includesFee ? "Estimated additional balance required: " + amount + ' FLOP.' :
+    "Additional balance required: " + amount + " FLOP plus the network fee.";
 }
 async function funding(available, target, includesFee) {
   let orders;
@@ -110,61 +145,61 @@ async function funding(available, target, includesFee) {
   const faucet = '#agentFaucet';
   let step, title, instruction, label, href;
   if (paid) {
-    step = 3; title = 'Оплату підтверджено. Перевірте умови крана';
-    instruction = 'Якщо цей гаманець уже отримував стартову видачу, кран перевірить витрату й 24-годинний інтервал для поповнення на 10 FLOP. Якщо ви поповнили гаманець самостійно й звертаєтеся вперше, стартова видача становить 1 FLOP. Запит можна подати на сайті або через агента.';
-    label = 'Отримати FLOP у майстрі →'; href = faucet;
+    step = 3; title = "Check your faucet refill";
+    instruction = "Your miner payment is confirmed. If you previously received a starter grant, the faucet checks your spend and 24-hour cooldown for a 10 FLOP refill. A wallet funded by transfer can request its first 1 FLOP grant.";
+    label = "Open faucet →"; href = faucet;
   } else if (!orders || pending) {
-    step = 2; title = 'Перевірте оплату завдання';
-    instruction = pending ? 'У вас уже є замовлення. Відкрийте його і перевірте платіж. Після фіналізації поверніться до майстра.' :
-      'Не вдалося прочитати історію оплат. Перевірте попереднє замовлення перед новою оплатою.';
-    label = 'Відкрити мої замовлення →'; href = '/orders#history';
+    step = 2; title = "Check the existing payment";
+    instruction = pending ? "Open your order to check settlement. Return here once the network finalizes the payment." :
+      "Order history is unavailable. Check your existing order before authorizing another payment.";
+    label = "View order history →"; href = '/orders#history';
   } else if (available === '0') {
-    step = 1; title = 'Отримайте стартовий 1 FLOP';
-    instruction = 'У розділі крана перевірте адресу та підпишіть запит. Після видачі оновіть баланс.';
-    label = 'Отримати FLOP у майстрі →'; href = faucet;
+    step = 1; title = "Fund your wallet";
+    instruction = "Review the recipient in the faucet and sign the claim. Check your balance after the transfer.";
+    label = "Open faucet →"; href = faucet;
   } else {
-    step = 2; title = 'Оплатіть завдання моделі';
-    instruction = 'Виберіть незалежного майнера й дайте моделі корисне завдання. Можна витратити частину стартового 1 FLOP. Перед підписом перевірте суму сеансу й залиште кошти на комісії.';
-    label = 'Вибрати майнера й дати завдання →'; href = '/orders';
+    step = 2; title = "Run your first inference";
+    instruction = "Choose an independent miner and give it a task. You can spend part of the starter grant. Leave enough FLOP for network fees.";
+    label = "Choose a miner →"; href = '/orders';
   }
   el('fundingTitle').textContent = title;
   show('funding', step);
   el('fundingAddress').textContent = state.address;
-  el('fundingSummary').textContent = 'Доступний баланс гаманця — ' + available + ' FLOP.';
+  el('fundingSummary').textContent = "Available balance · " + available + ' FLOP.';
   el('fundingInstruction').textContent = instruction;
   const link = el('fundingAction');
   link.textContent = label; link.href = href; link.target = '_self'; link.rel = 'noreferrer';
   el('paymentProof').hidden = !paid;
-  el('paymentProof').textContent = paid ? 'Майнеру зараховано ' + paid.evidence.minerPaid + ' FLOP. Транзакція ' + paid.evidence.txHash : '';
+  el('paymentProof').textContent = paid ? "Miner payment · " + paid.evidence.minerPaid + " FLOP. Transaction " + paid.evidence.txHash : '';
   el('externalSpend').hidden = !!paid;
-  el('fundingTarget').textContent = 'Для стейку згодом знадобляться 10 FLOP, мінімальний залишок і комісія. ' + registrationGap(available, target, includesFee);
-  el('refreshFunding').textContent = step === 2 ? 'Оновити стан' : 'Перевірити надходження';
+  el('fundingTarget').textContent = "Registration requires 10 FLOP for the stake, a minimum remaining balance and the network fee. " + registrationGap(available, target, includesFee);
+  el('refreshFunding').textContent = step === 2 ? "Refresh status" : "Check balance";
 }
 async function inspect() {
   const data = await action('inspect');
   if (data.profiles.length) {
     show('result', 5);
-    el('resultTitle').textContent = 'Знайдено зареєстрований профіль';
-    el('explanation').textContent = 'Цей гаманець уже має агента в Testnet. Можна перейти до робочої панелі.';
-    rows('outcome', [['Гаманець', state.address], ...data.profiles.flatMap(p => [['Ім’я', p.name], ['DID агента', p.did], ['Статус у мережі', p.status]])]);
+    el('resultTitle').textContent = "Agent profile found";
+    el('explanation').textContent = "This wallet already owns a registered agent. You can open the workspace.";
+    rows('outcome', [["Wallet", state.address], ...data.profiles.flatMap(p => [["Agent name", p.name], ["Agent DID", p.did], ["Network status", p.status]])]);
     el('tracking').hidden = true;
   } else if (data.needsTopUp || (data.needsTopUp === undefined && data.free === '0')) {
     await funding(data.available ?? data.free, data.minimum, false);
   } else if (data.needsTopUp === undefined) {
-    throw Error('Баланс оновлено. Щоб розрахувати комісію в оновленому майстрі, перезапустіть локальний сервер (Ctrl+C, потім npm start) і оновіть сторінку.');
+    throw Error("Restart the local server with npm start and refresh this page to update the fee estimate.");
   } else {
     show('profile', 4);
-    el('funds').textContent = 'Баланс гаманця: ' + data.free + ' тестових FLOP.';
+    el('funds').textContent = "Wallet balance · " + data.free + " test FLOP.";
   }
 }
 function openImport(derivedAddress = '') {
   importingDid = Boolean(derivedAddress);
   el('importWallet').reset();
   show('importWallet', 0);
-  el('importTitle').textContent = importingDid ? 'Ваша адреса FLOP за ключем DID' : 'Підключіть наявний гаманець';
+  el('importTitle').textContent = importingDid ? "Review the address for your DID" : "Connect your signing key";
   el('importHelp').textContent = importingDid
-    ? 'Перевірте адресу. Введіть ключ цього DID для підпису або зніміть позначку, щоб підключити лише публічну адресу.'
-    : 'Додайте ключ підпису до показаної адреси. Браузер перевірить, що ключ належить цьому гаманцю.';
+    ? "Check the address. Add the matching key for signing, or clear the signing option for read-only access."
+    : "Enter the key for the address shown. Your browser will verify the match.";
   el('did').value = importingDid ? el('sourceDid').value.trim() : state.did || '';
   el('did').readOnly = importingDid || Boolean(state.address || state.did);
   el('address').value = derivedAddress || state.address || '';
@@ -191,17 +226,17 @@ el('fromDid').onclick = () => {
   el('sourceDid').readOnly = Boolean(state.did);
   show('deriveWallet', 0);
 };
-el('deriveAddress').onsubmit = e => { e.preventDefault(); run('Обчислюємо адресу FLOP…', async () => {
+el('deriveAddress').onsubmit = e => { e.preventDefault(); run("Deriving your FLOP address…", async () => {
   const crypto = await walletCrypto();
   const did = el('sourceDid').value.trim();
-  if (!/^did:key:z[1-9A-HJ-NP-Za-km-z]{46,50}$/.test(did)) throw Error('Введіть повний публічний DID Ed25519, який починається з did:key:z6Mk.');
+  if (!/^did:key:z[1-9A-HJ-NP-Za-km-z]{46,50}$/.test(did)) throw Error("Enter the full public Ed25519 DID beginning with did:key:z6Mk.");
   const bytes = crypto.base58Decode(did.slice(9));
-  if (bytes.length !== 34 || bytes[0] !== 0xed || bytes[1] !== 0x01) throw Error('Цей DID має інший формат ключа. Для гаманця потрібен Ed25519.');
+  if (bytes.length !== 34 || bytes[0] !== 0xed || bytes[1] !== 0x01) throw Error("This wallet requires an Ed25519 DID.");
   openImport(crypto.encodeAddress(bytes.subarray(2), 42));
 }); };
-el('restoreBackup').onsubmit = e => { e.preventDefault(); run('Перевіряємо резервну копію на цьому пристрої…', async () => {
+el('restoreBackup').onsubmit = e => { e.preventDefault(); run("Checking the backup on this device…", async () => {
   const file = el('restoreFile').files[0];
-  if (!file || file.size > 65536) throw Error('Виберіть JSON-файл резервної копії майстра.');
+  if (!file || file.size > 65536) throw Error("Select a wallet backup JSON file.");
   const crypto = await walletCrypto();
   let pair, did, address, keyfile;
   try {
@@ -226,17 +261,17 @@ el('restoreBackup').onsubmit = e => { e.preventDefault(); run('Перевіря�
     address = pair.address;
     did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
   } catch (error) {
-    if (error instanceof RangeError && el('restorePassword').value.length < 8) throw Error('Для нового локального гаманця задайте пароль від 8 символів.');
-    throw Error('Не вдалося відкрити копію Ed25519. Перевірте файл і пароль.');
+    if (error instanceof RangeError && el('restorePassword').value.length < 8) throw Error("Choose a local wallet password of at least 8 characters.");
+    throw Error("Could not unlock this Ed25519 backup. Check the file and password.");
   } finally {
     pair?.lock();
     el('restorePassword').value = '';
   }
-  if (state.did && state.did !== did) throw Error('Ця копія належить іншому DID.');
+  if (state.did && state.did !== did) throw Error("This backup belongs to another DID.");
   await action('wallet', { mode: 'existing', did, address, keyfile });
   el('restoreBackup').reset();
   await load();
-  el('notice').textContent = 'DID та гаманець відновлено. Звірте адресу з початковою.';
+  el('notice').textContent = "Wallet restored. Compare the address with your original wallet.";
 }); };
 async function walletCrypto() {
   for (const [lib, globalName] of [['util','polkadotUtil'],['util-crypto','polkadotUtilCrypto'],['keyring','polkadotKeyring']]) {
@@ -244,25 +279,25 @@ async function walletCrypto() {
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = '/wallet-lib/' + lib + '.js'; script.onload = resolve;
-      script.onerror = () => reject(Error('Не вдалося завантажити локальну бібліотеку гаманця.'));
+      script.onerror = () => reject(Error("Could not load the local wallet library."));
       document.head.append(script);
     });
   }
   const crypto = window.polkadotUtilCrypto;
-  if (!await crypto.cryptoWaitReady()) throw Error('Браузер не зміг запустити шифрування.');
+  if (!await crypto.cryptoWaitReady()) throw Error("Your browser could not initialize encryption.");
   return crypto;
 }
 async function encryptedImport(address) {
-  if (el('importPassword').value !== el('importRepeat').value) throw Error('Паролі не збігаються.');
+  if (el('importPassword').value !== el('importRepeat').value) throw Error("The passwords do not match.");
   const crypto = await walletCrypto();
   const phrase = el('seedWords').value.trim().normalize('NFKD').replace(/\s+/g, ' ');
   const rawSeed = /^(?:0x)?[0-9a-f]{64}$/i.test(phrase);
-  if (!rawSeed && !crypto.mnemonicValidate(phrase)) throw Error('Перевірте слова seed-фрази або введіть 32-байтовий Ed25519 seed у форматі hex.');
+  if (!rawSeed && !crypto.mnemonicValidate(phrase)) throw Error("Check your recovery words or enter a 32-byte hexadecimal Ed25519 seed.");
   const path = el('seedPath').value.trim();
-  if (path && rawSeed) throw Error('Для готового Ed25519 seed залиште шлях деривації порожнім.');
-  if (path && !path.startsWith('/')) throw Error('Шлях деривації має починатися з /.');
+  if (path && rawSeed) throw Error("Leave the derivation path empty for a raw Ed25519 seed.");
+  if (path && !path.startsWith('/')) throw Error("The derivation path must start with /.");
   let expected;
-  try { expected = crypto.decodeAddress(address); } catch { throw Error('Введіть публічну адресу гаманця для звірки ключа.'); }
+  try { expected = crypto.decodeAddress(address); } catch { throw Error("Enter the public wallet address to check the key."); }
   for (const type of (rawSeed || importingDid ? ['ed25519'] : ['sr25519','ed25519'])) {
     let pair;
     try {
@@ -273,11 +308,11 @@ async function encryptedImport(address) {
     try {
       if (window.polkadotUtil.u8aEq(pair.publicKey, expected)) {
         try { return pair.toJson(el('importPassword').value); }
-        catch { throw Error('Не вдалося зашифрувати ключ у браузері.'); }
+        catch { throw Error("Your browser could not encrypt the key."); }
       }
     } finally { pair.lock(); }
   }
-  throw Error('Ключ не відповідає показаній адресі. Перевірте початковий ключ і, для seed-фрази, шлях деривації.');
+  throw Error("The key does not match this address. Check the key and any mnemonic derivation path.");
 }
 function downloadJson(data, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -285,7 +320,7 @@ function downloadJson(data, name) {
   link.href = url; link.download = name; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-el('exportSeed').onsubmit = e => { e.preventDefault(); run('Відкриваємо ключ у браузері…', async () => {
+el('exportSeed').onsubmit = e => { e.preventDefault(); run("Unlocking the key in your browser…", async () => {
   let clear, pair;
   try {
     const key = await action('backup');
@@ -298,33 +333,33 @@ el('exportSeed').onsubmit = e => { e.preventDefault(); run('Відкриваєм
     const did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
     if (did !== state.did || !window.polkadotUtil.u8aEq(pair.publicKey, crypto.decodeAddress(state.address))) throw Error();
     downloadJson({ address: state.address, seed: window.polkadotUtil.u8aToHex(seed) }, 'flop-testnet-seed.json');
-    el('exportStatus').textContent = 'Файл з відкритим seed передано на завантаження.';
+    el('exportStatus').textContent = "Your plaintext seed file is ready for download.";
     el('notice').textContent = '';
-  } catch { el('exportStatus').textContent = 'Не вдалося відновити спільний ключ DID і гаманця. Перевірте пароль та тип ключа Ed25519.'; el('notice').textContent = ''; }
+  } catch { el('exportStatus').textContent = "Could not recover a shared Ed25519 key. Check the wallet password and key type."; el('notice').textContent = ''; }
   finally { clear?.fill(0); pair?.lock(); el('exportPassword').value = ''; }
 }); };
-el('download').onclick = () => run('Готуємо зашифрований файл…', async () => {
+el('download').onclick = () => run("Preparing the encrypted backup…", async () => {
   downloadJson(await action('backup'), 'flop-testnet-keystore.json');
-  el('notice').textContent = 'Копію передано на завантаження. Зберігайте пароль окремо.';
+  el('notice').textContent = "Backup downloaded. Store the password separately.";
 });
 el('fresh').onclick = () => show('newWallet', 0);
 for (const b of document.querySelectorAll('form > .back[type="button"]')) b.onclick = () => {
   clearSecrets();
   b.form.reset();
-  if (state.address) { history.replaceState(null, '', '/'); run('Відкриваємо гаманець…', load); }
+  if (state.address) { history.replaceState(null, '', '/'); run("Opening your wallet…", load); }
   else show('choose', 0);
 };
 el('newWallet').onsubmit = e => {
   e.preventDefault();
-  if (el('pass').value !== el('repeat').value) { el('notice').textContent = 'Паролі відрізняються. Введіть їх ще раз.'; return; }
-  run('Шифруємо гаманець…', async () => {
+  if (el('pass').value !== el('repeat').value) { el('notice').textContent = "The passwords do not match. Enter them again."; return; }
+  run("Encrypting the wallet…", async () => {
     const password = el('pass').value;
     el('newWallet').reset();
     await action('wallet', { mode: 'new', create: true, password });
     await load();
   });
 };
-el('importWallet').onsubmit = e => { e.preventDefault(); run('Підключаємо гаманець…', async () => {
+el('importWallet').onsubmit = e => { e.preventDefault(); run("Connecting your wallet…", async () => {
   const address = el('address').value.trim();
   if (el('withPhrase').checked) {
     let keyfile;
@@ -333,14 +368,14 @@ el('importWallet').onsubmit = e => { e.preventDefault(); run('Підключає
     else await action('wallet', { mode: 'existing', address, did: el('did').value, keyfile });
     history.replaceState(null, '', '/');
     await load();
-    el('notice').textContent = 'Зашифрований ключ збережено. Для підпису знадобиться ваш пароль.';
+    el('notice').textContent = "Encrypted signer saved. Use your local password to authorize a signature.";
     return;
   }
   await action('wallet', { mode: 'existing', address, did: el('did').value });
   await load();
   await inspect();
 }); };
-el('inspect').onclick = el('recheck').onclick = () => run('Перевіряємо фіналізовані записи мережі…', inspect);
+el('inspect').onclick = el('recheck').onclick = () => run("Checking finalized network records…", inspect);
 async function reviewName() {
   preview = await action('preview', { name: el('agentName').value.trim() });
   if (!preview.funded) {
@@ -348,9 +383,9 @@ async function reviewName() {
     return;
   }
   show('review', 4);
-  rows('terms', [['Ім’я', preview.name], ['Гаманець', preview.address], ['Баланс', preview.freeFlop + ' FLOP'],
-    ['Буде зарезервовано', preview.stakeFlop + ' FLOP'], ['Орієнтовна комісія', preview.estimatedFeeFlop + ' FLOP'],
-    ['Потрібно доступних коштів', preview.required + ' FLOP']]);
+  rows('terms', [["Agent name", preview.name], ["Wallet", preview.address], ["Balance", preview.freeFlop + ' FLOP'],
+    ["Stake to reserve", preview.stakeFlop + ' FLOP'], ["Estimated fee", preview.estimatedFeeFlop + ' FLOP'],
+    ["Available balance required", preview.required + ' FLOP']]);
   el('sign').hidden = !preview.funded;
   el('sign').reset();
   el('fileBox').hidden = state.signer !== 'external';
@@ -360,23 +395,23 @@ async function reviewName() {
   el('external').hidden = !preview.funded || state.signer !== 'external';
   el('call').textContent = preview.callHex;
 }
-el('profile').onsubmit = e => { e.preventDefault(); run('Розраховуємо комісію…', reviewName); };
-el('copyAddress').onclick = () => run('Копіюємо адресу…', async () => {
-  try { await navigator.clipboard.writeText(state.address); el('notice').textContent = 'Адресу скопійовано.'; }
-  catch { el('notice').textContent = 'Виділіть адресу вище й скопіюйте її вручну.'; }
+el('profile').onsubmit = e => { e.preventDefault(); run("Estimating the network fee…", reviewName); };
+el('copyAddress').onclick = () => run("Copying address…", async () => {
+  try { await navigator.clipboard.writeText(state.address); el('notice').textContent = "Address copied."; }
+  catch { el('notice').textContent = "Select the address above and copy it manually."; }
 });
-el('refreshFunding').onclick = () => run('Читаємо підтверджений баланс…', async () => {
+el('refreshFunding').onclick = () => run("Checking finalized balance…", async () => {
   await inspect();
   if (!el('profile').hidden && el('agentName').value.trim()) await reviewName();
 });
 el('change').onclick = () => { preview = null; show('profile', 4); };
-el('sign').onsubmit = e => { e.preventDefault(); run('Підписуємо та надсилаємо один раз…', async () => {
+el('sign').onsubmit = e => { e.preventDefault(); run("Signing and submitting once…", async () => {
   const file = el('keyfile').files[0];
   let keyfile;
   if (file) {
-    if (file.size > 24000) throw Error('Файл завеликий. Виберіть зашифрований JSON одного гаманця.');
-    try { keyfile = JSON.parse(await file.text()); } catch { throw Error('Файл не містить коректного JSON.'); }
-    if (!keyfile?.encoded || !keyfile.encoding?.type?.includes('xsalsa20-poly1305')) throw Error('Виберіть зашифровану резервну копію Polkadot JSON.');
+    if (file.size > 24000) throw Error("File too large. Choose one encrypted wallet JSON file.");
+    try { keyfile = JSON.parse(await file.text()); } catch { throw Error("Invalid JSON file."); }
+    if (!keyfile?.encoded || !keyfile.encoding?.type?.includes('xsalsa20-poly1305')) throw Error("Choose an encrypted Polkadot JSON backup.");
   }
   const data = { id: preview.id, confirm: el('consent').checked, password: el('unlock').value, keyfile };
   el('sign').reset();
@@ -390,11 +425,11 @@ el('sign').onsubmit = e => { e.preventDefault(); run('Підписуємо та 
 async function check(block) {
   const record = await action('check', { block });
   terminal(record);
-  if (record.outcome === 'unknown') el('notice').textContent = 'У перевірених блоках підтвердження поки немає. Перевірте пізніше або введіть блок з оглядача.';
+  if (record.outcome === 'unknown') el('notice').textContent = "No confirmation in the blocks checked. Check again later or enter a block hash from the explorer.";
 }
-el('check').onclick = () => run('Перевіряємо фіналізовані блоки…', () => check(''));
-el('lookup').onclick = () => run('Перевіряємо блок…', () => check(el('block').value.trim()));
-el('resume').onclick = () => run('Читаємо локальні налаштування…', load);
+el('check').onclick = () => run("Checking finalized blocks…", () => check(''));
+el('lookup').onclick = () => run("Checking the block…", () => check(el('block').value.trim()));
+el('resume').onclick = () => run("Reading local settings…", () => load(true));
 let faucetDraft;
 function showFaucetClaim(row) {
   state.faucetClaim = row;
@@ -404,18 +439,20 @@ function showFaucetClaim(row) {
   el('getFaucet').hidden = !!row?.pending || state.signer === 'external';
   el('faucetSigner').hidden = state.signer !== 'external' || !!row?.pending;
   el('checkFaucet').hidden = !row?.pending;
+  el('afterGrant').hidden = row?.status !== 'finalized';
+  el('faucetStatus').classList.toggle('pending-state', row?.status === 'included' || row?.status === 'accepted');
   el('faucetTx').hidden = !row?.txHash;
   if (row?.txHash) el('faucetTx').href = 'https://testnet.flopscan.io/transactions/' + encodeURIComponent(row.txHash);
   const status = {
-    finalized: 'Кран підтвердив фіналізацію переказу. Можна перевірити баланс.',
-    included: 'Переказ включено в блок. Очікуємо фіналізацію.',
-    accepted: 'Кран прийняв запит. Перевірте статус переказу.',
-    refused: 'Кран відхилив запит.',
-    unknown: 'Результат ще невідомий. Перевірте збережений запит.'
+    finalized: "The faucet reports a finalized transfer. Check your balance.",
+    included: "Transfer included in a block. Awaiting finality.",
+    accepted: "Claim accepted. Check the transfer status.",
+    refused: "The faucet declined this claim.",
+    unknown: "Outcome unknown. Check the saved claim."
   };
-  const message = row ? [status[row.status], row.amount ? 'Сума — ' + row.amount + ' FLOP.' : '',
-    row.detail, row.nextAt ? 'Наступна спроба — ' + new Date(row.nextAt).toLocaleString('uk-UA') + '.' : ''].filter(Boolean).join(' ') :
-    state.signer === 'external' ? 'Для запиту потрібен підпис цього гаманця.' : '';
+  const message = row ? [status[row.status], row.amount ? "Amount · " + row.amount + ' FLOP.' : '',
+    row.detail, row.nextAt ? "Next attempt · " + new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
+    state.signer === 'external' ? "Connect a signer for this wallet to claim funds." : '';
   el('faucetStatus').textContent = message;
 }
 function faucetAction(message, fn) {
@@ -424,35 +461,35 @@ function faucetAction(message, fn) {
     try { await fn(); }
     catch (error) {
       showFaucetClaim(state.faucetClaim);
-      el('faucetStatus').textContent = error.message + ' Оновіть умови або перевірте збережений запит.';
+      el('faucetStatus').textContent = error.message + " Review the terms or check the saved claim.";
     } finally { el('notice').textContent = ''; }
   });
 }
-el('getFaucet').onclick = () => faucetAction('Перевіряємо умови крана…', async () => {
+el('getFaucet').onclick = () => faucetAction("Checking faucet availability…", async () => {
   const draft = await action('faucet-preview');
   if (draft.previous) return showFaucetClaim(draft.previous);
   faucetDraft = draft;
   const t = draft.terms;
-  rows('faucetTerms', [['Гаманець-отримувач', draft.address], ['Перша видача', t.first + ' FLOP'],
-    ['Поповнення після підтвердженої витрати', t.refill + ' FLOP'], ['Між видачами', (t.cooldown / 3600) + ' год']]);
+  rows('faucetTerms', [["Recipient wallet", draft.address], ["First grant", t.first + ' FLOP'],
+    ["Refill after verified spend", t.refill + ' FLOP'], ["Grant cooldown", (t.cooldown / 3600) + " hours"]]);
   el('faucetForm').hidden = false; el('getFaucet').hidden = true;
   el('faucetUnlock').hidden = state.signer === 'legacy';
   el('faucetPassword').required = state.signer !== 'legacy';
-  el('faucetStatus').textContent = 'Кран визначить доступну суму за історією цього гаманця.';
+  el('faucetStatus').textContent = "The faucet determines eligibility from this wallet’s history.";
 });
 el('cancelFaucet').onclick = () => showFaucetClaim(state.faucetClaim);
-el('faucetSigner').onclick = () => { openImport(); el('importWallet').scrollIntoView(); };
+el('faucetSigner').onclick = () => { location.hash = 'signer'; };
 el('faucetForm').onsubmit = e => {
   e.preventDefault();
   if (!faucetDraft) return;
-  faucetAction('Подаємо один підписаний запит…', async () => {
+  faucetAction("Submitting your signed claim…", async () => {
     const { nonce, address } = faucetDraft;
     const password = el('faucetPassword').value;
     el('faucetPassword').value = '';
     showFaucetClaim(await action('faucet-submit', { address, nonce, password, confirm: true }));
   });
 };
-el('checkFaucet').onclick = () => faucetAction('Перевіряємо збережений запит…', async () => {
+el('checkFaucet').onclick = () => faucetAction("Checking the saved claim…", async () => {
   showFaucetClaim(await action('faucet-check', { nonce: state.faucetClaim.nonce }));
 });
-run('Відкриваємо локальні налаштування…', load);
+run("Opening the local profile…", () => load(true));

@@ -1,100 +1,101 @@
 <!doctype html>
-<html lang="uk">
+<html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Реєстрація агента · FLOP Testnet</title>
+  <title>Agent setup · FLOP Testnet</title>
   <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
+  <script src="/app.js" defer></script>
   <script src="/welcome.js" defer></script>
 </head>
 <body>
-<header class="topbar"><nav class="wrap"><a class="brand" href="/" aria-label="FLOP"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/workspace">Робоча панель ↗</a></nav></header>
+<header id="siteNav" class="site-nav"></header>
 <main class="onboard">
-  <h1>Реєстрація агента</h1><p class="lead">Один ключ дає агенту DID TechnoCore й адресу гаманця FLOP.</p>
-  <p id="toolLinks" hidden><a class="quiet" href="#backup">Файл відновлення</a> · <a class="quiet" href="#agentFaucet">Кран FLOP</a></p>
-  <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець і DID</li><li>1 FLOP</li><li>Оплата моделі</li><li>10 FLOP</li><li>Стейк</li><li>Результат</li></ol>
-  <section class="panel guide" aria-live="polite">
-    <section id="choose" hidden><h2>У вас уже є DID?</h2>
-      <button class="choice" id="fresh">Створити новий DID<span>Створіть ключ Ed25519 та отримайте адресу FLOP для поповнення.</span></button>
-      <button class="choice" id="fromDid">Імпортувати наявний DID<span>Відновіть доступ із зашифрованої копії або за ключем DID.</span></button>
-      <a class="quiet" href="/orders">Переглянути майнерів Testnet →</a> · <a class="quiet" href="/workspace">Робоча панель</a>
+<header class="hero"><canvas id="terrain" aria-hidden="true"></canvas><div class="intro"><span class="kicker">FLOP / TESTNET</span><h1 id="pageTitle">Agent setup</h1><p id="pageIntro">Create your identity and register an agent on FLOP Testnet.</p></div></header>
+  <div class="setup-grid"><div class="stage-column">
+  <section id="setupPanel" class="panel guide"><div class="stage-label" id="stageLabel">Identity</div>
+    <section id="choose" hidden><h2>Connect your agent identity</h2>
+      <button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
+      <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button>
     </section>
-    <form id="newWallet" hidden><h2>Захистіть новий гаманець</h2><p>Пароль шифрує файл гаманця на цьому комп’ютері. Збережіть його: відновити пароль через сайт неможливо.</p>
-      <label for="pass">Новий пароль</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Щонайменше 8 символів">
-      <label for="repeat">Повторіть пароль</label><input id="repeat" type="password" required autocomplete="new-password">
-      <button class="primary">Створити DID і гаманець</button><button class="back" type="button">Назад</button></form>
-    <section id="deriveWallet" hidden><h2>Імпорт DID TechnoCore</h2>
-      <form id="restoreBackup"><p>Виберіть JSON з адресою й seed або зашифровану копію. Для відкритого seed задайте новий пароль локального гаманця. Для зашифрованого файлу введіть його поточний пароль.</p>
-      <label for="restoreFile">Файл гаманця (.json)</label><input id="restoreFile" type="file" required accept=".json,application/json">
-      <label for="restorePassword">Пароль локального гаманця</label><input id="restorePassword" type="password" required maxlength="1024" autocomplete="off">
-      <button class="primary">Відновити з копії</button></form>
-      <form id="deriveAddress"><p>Також можна ввести публічний DID і підключити його ключ на наступному кроці.</p>
-      <label for="sourceDid">Публічний DID Ed25519</label><input id="sourceDid" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="did:key:z6Mk…">
-      <button class="back" type="submit">Показати адресу FLOP</button><button class="back" type="button">Назад</button></form></section>
-    <form id="importWallet" hidden><h2 id="importTitle">Підключіть наявний гаманець</h2><p id="importHelp"></p>
-      <label for="address">Публічна адреса SS58</label><input id="address" autocomplete="off" spellcheck="false">
-      <label for="did">DID, якщо є</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… або did:key:…">
-      <label id="importOption" hidden><input type="checkbox" id="withPhrase"> Підключити локальний підпис</label>
-      <fieldset id="phraseFields" hidden disabled><legend>Імпорт ключа цього гаманця</legend>
-        <p>Браузер перевірить адресу й зашифрує ключ. На локальний сервер буде передано зашифровану копію. Збережіть початкову фразу окремо.</p>
-        <label for="seedWords">Seed-фраза Substrate або Ed25519 seed (64 символи hex)</label><input id="seedWords" type="password" required maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="none">
-        <details><summary>У гаманця є шлях деривації</summary>
-          <label for="seedPath">Шлях вашого облікового запису</label><input id="seedPath" type="password" maxlength="256" autocomplete="off" placeholder="//0"></details>
-        <label for="importPassword">Новий пароль локальної копії</label><input id="importPassword" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Щонайменше 8 символів">
-        <label for="importRepeat">Повторіть пароль</label><input id="importRepeat" type="password" required autocomplete="new-password">
+    <form id="newWallet" hidden><h2>Protect your new wallet</h2><p>Choose a password to encrypt the wallet on this device. Keep it somewhere safe for signing and recovery.</p>
+      <label for="pass">New password</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
+      <label for="repeat">Confirm password</label><input id="repeat" type="password" required autocomplete="new-password">
+      <button class="primary">Create DID and wallet</button><button class="back" type="button">Back</button></form>
+    <section id="deriveWallet" hidden><h2>Restore your identity</h2>
+      <form id="restoreBackup"><p>Select a seed JSON or encrypted backup. For a seed file, choose a new local password. For an encrypted backup, enter its existing password.</p>
+      <label for="restoreFile">Wallet file (.json)</label><input id="restoreFile" type="file" required accept=".json,application/json">
+      <label for="restorePassword">Local wallet password</label><input id="restorePassword" type="password" required maxlength="1024" autocomplete="off">
+      <button class="primary">Restore wallet</button></form>
+      <form id="deriveAddress"><p>Enter a public DID to derive its FLOP address and optionally add a signing key.</p>
+      <label for="sourceDid">Public Ed25519 DID</label><input id="sourceDid" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="did:key:z6Mk…">
+      <button class="back" type="submit">Derive wallet address</button><button class="back" type="button">Back</button></form></section>
+    <form id="importWallet" hidden><h2 id="importTitle">Connect an existing wallet</h2><p id="importHelp"></p>
+      <label for="address">Public SS58 address</label><input id="address" autocomplete="off" spellcheck="false">
+      <label for="did">DID (optional)</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… or did:key:…">
+      <label id="importOption" hidden><input type="checkbox" id="withPhrase"> Enable local signing</label>
+      <fieldset id="phraseFields" hidden disabled><legend>Wallet signing key</legend>
+        <p>Your browser checks the address and encrypts the key before saving it locally. Store the original recovery words separately.</p>
+        <label for="seedWords">Substrate mnemonic or Ed25519 seed (64 hex digits)</label><input id="seedWords" type="password" required maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <details><summary>Add a derivation path</summary>
+          <label for="seedPath">Account derivation path</label><input id="seedPath" type="password" maxlength="256" autocomplete="off" placeholder="//0"></details>
+        <label for="importPassword">New backup password</label><input id="importPassword" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
+        <label for="importRepeat">Confirm password</label><input id="importRepeat" type="password" required autocomplete="new-password">
       </fieldset>
-      <button class="primary">Підключити</button><button class="back" type="button">Назад</button></form>
-    <section id="owner" hidden><h2>Перевірте профіль гаманця</h2><p>Пошукаємо агента в підтверджених записах мережі та перевіримо баланс.</p>
-      <small>Адреса для Testnet</small><code id="ownerAddress"></code><a class="quiet" href="/orders">Замовити роботу моделі →</a><details id="didInfo" hidden><summary>Показати DID агента</summary><code id="walletDid"></code></details>
+      <button class="primary">Connect wallet</button><button class="back" type="button">Back</button></form>
+    <section id="owner" hidden><h2>Check your wallet</h2><p>Check your finalized balance and look for an existing agent profile.</p>
+      <small>Testnet wallet address</small><code id="ownerAddress"></code><a class="quiet" href="#backup">Back up this wallet →</a><details id="didInfo" hidden><summary>View agent DID</summary><code id="walletDid"></code></details>
 
-      <button id="inspect" class="primary">Перевірити профіль і баланс</button>
-      <button id="addSigner" class="back" hidden>Додати підпис за seed-фразою</button></section>
+      <button id="inspect" class="primary">Check balance and profile</button>
+      <button id="addSigner" class="back" hidden>Connect a signing key</button></section>
     <section id="funding" hidden>
       <h2 id="fundingTitle"></h2><p id="fundingSummary"></p><p id="fundingInstruction"></p>
-      <a id="fundingAction" class="quiet"></a>
+      <a id="fundingAction" class="primary next-action"></a>
 
       <p id="paymentProof" hidden></p>
-      <details id="externalSpend" hidden><summary>Я вже оплачував завдання поза застосунком</summary>
-        <p>Якщо цей гаманець уже оплатив роботу незалежного майнера, перевірте можливість поповнення в <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">офіційному крані</a>.</p></details>
+      <details id="externalSpend" hidden><summary>Already paid a miner elsewhere?</summary>
+        <p>If this wallet paid an independent miner elsewhere, check refill eligibility with the <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">official faucet</a>.</p></details>
       <p id="fundingTarget"></p>
-      <small>Адреса вашого гаманця</small><code id="fundingAddress"></code>
-      <button type="button" class="back" id="copyAddress">Скопіювати адресу</button>
-      <button id="refreshFunding" class="primary">Перевірити надходження</button>
+      <small>Wallet address</small><code id="fundingAddress"></code>
+      <button type="button" class="back" id="copyAddress">Copy address</button>
+      <button id="refreshFunding" class="back">Check balance</button>
     </section>
-    <form id="profile" hidden><h2>Як назвати агента?</h2><p>У цього гаманця ще немає зареєстрованого профілю. Ім’я буде публічним.</p><p id="funds"></p>
-      <label for="agentName">Ім’я агента</label><input id="agentName" required maxlength="32" placeholder="Наприклад, Atlas">
-      <button class="primary">Розрахувати умови</button></form>
-    <section id="review" hidden><h2>Перевірте умови реєстрації</h2>
-      <dl id="terms"></dl><small>У потрібну суму входить також залишок, який має зберігатися на гаманці.</small><p>Мережа резервує 10 тестових FLOP. Для цієї мінімальної суми в документації не описано способу виведення. Комісію мережа стягує окремо.</p>
-      <form id="sign" hidden><div id="fileBox" hidden><label for="keyfile">Зашифрована резервна копія гаманця (Polkadot JSON)</label><input id="keyfile" type="file" accept=".json,application/json"></div>
-      <div id="pwBox"><label for="unlock">Пароль гаманця</label><input id="unlock" type="password" autocomplete="off"></div>
-      <label class="consent"><input id="consent" type="checkbox" required> Погоджуюся зарезервувати 10 FLOP і сплатити вказану орієнтовну комісію.</label>
-      <button class="primary">Підписати й зареєструвати</button></form>
-      <details id="external" hidden><summary>Підписати у власному зовнішньому гаманці</summary><p>Відкрийте декодування виклику у своєму гаманці Testnet. Вставте код, перевірте назву, стейк і власника та підтвердьте там. Після фіналізації натисніть «Перевірити профіль» нижче.</p><code id="call"></code></details>
-      <button id="change" class="back">Змінити ім’я</button><button id="recheck" class="back">Перевірити профіль</button></section>
+    <form id="profile" hidden><h2>Name your agent</h2><p>This wallet has no registered profile. Choose a public name for your agent.</p><p id="funds"></p>
+      <label for="agentName">Public agent name</label><input id="agentName" required maxlength="32" placeholder="e.g. Atlas">
+      <button class="primary">Review stake and fee</button></form>
+    <section id="review" hidden><h2>Review registration</h2>
+      <dl id="terms"></dl><small>The required balance includes the minimum that must remain in the wallet.</small><p>The network reserves a 10 FLOP stake and charges a separate fee. The protocol documentation does not describe a withdrawal route for this minimum stake.</p>
+      <form id="sign" hidden><div id="fileBox" hidden><label for="keyfile">Encrypted Polkadot wallet JSON</label><input id="keyfile" type="file" accept=".json,application/json"></div>
+      <div id="pwBox"><label for="unlock">Wallet password</label><input id="unlock" type="password" autocomplete="off"></div>
+      <label class="consent"><input id="consent" type="checkbox" required> I authorize the 10 FLOP stake and the displayed estimated fee.</label>
+      <button class="primary">Sign and register</button></form>
+      <details id="external" hidden><summary>Use an external signer</summary><p>Paste the call into your Testnet wallet. Check the name, stake and owner before signing. Once finalized, check the profile below.</p><code id="call"></code></details>
+      <button id="change" class="back">Edit name</button><button id="recheck" class="back">Check profile</button></section>
     <section id="result" hidden><h2 id="resultTitle"></h2><p id="explanation"></p><dl id="outcome"></dl>
-      <div id="tracking" hidden><button id="check" class="primary">Перевірити підтвердження</button>
-      <details><summary>Маю хеш блока з FLOPScan</summary><label for="block">Хеш фіналізованого блока</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Перевірити цей блок</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Відкрити FLOPScan ↗</a></div>
-      <a class="quiet" href="/orders">Замовити роботу моделі →</a> · <a class="quiet" href="/workspace">Робоча панель</a></section>
-    <p id="notice" role="status">Відкриваємо локальні налаштування…</p><button id="resume" class="back" hidden>Відновити стан</button>
+      <div id="tracking" hidden><button id="check" class="primary">Check confirmation</button>
+      <details><summary>Enter a block hash from FLOPScan</summary><label for="block">Finalized block hash</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Check block</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Open FLOPScan ↗</a></div>
+      <a class="quiet" href="/orders">Place a model order →</a> · <a class="quiet" href="/workspace">Broker console</a></section>
+
   </section>
-  <section id="walletTools" class="guide panel" hidden><h2>Інструменти гаманця</h2>
-      <div id="backup" hidden><form id="exportSeed"><h3>Файл відновлення DID</h3>
-        <p>JSON містить вашу адресу SS58 і відкритий seed Ed25519. Кожен, хто отримає файл, зможе керувати DID і коштами. Зберігайте його приватно.</p>
-        <label for="exportPassword">Пароль локального гаманця</label><input id="exportPassword" type="password" required maxlength="1024" autocomplete="off">
-        <button class="primary">Завантажити адресу + seed (.json)</button></form>
-        <button id="download" class="back">Завантажити зашифровану копію</button></div>
+  <section id="walletTools" class="guide panel" hidden>
+      <div id="backup" hidden><h2>Wallet recovery</h2><p id="backupHint" hidden>This profile has no local wallet backup. Use the backup from your original signer.</p><form id="exportSeed"><h3>Export your seed</h3>
+        <p>The seed JSON contains the wallet address and plaintext Ed25519 seed. Anyone with this file can control the DID and spend its funds.</p>
+        <label for="exportPassword">Local wallet password</label><input id="exportPassword" type="password" required maxlength="1024" autocomplete="off">
+        <button class="primary">Download address and seed</button></form>
+        <button id="download" class="back">Download encrypted backup</button></div>
       <p id="exportStatus" role="status"></p>
-      <section id="agentFaucet"><h3>Кран FLOP Testnet</h3>
-        <button id="getFaucet" type="button" class="primary">Отримати тестові FLOP</button>
-        <button id="faucetSigner" type="button" class="back" hidden>Додати підпис до гаманця</button>
+      <section id="agentFaucet"><h2>Claim test FLOP</h2><p>Review the current grant and recipient before signing.</p>
+        <button id="getFaucet" type="button" class="primary">Request test FLOP</button>
+        <button id="faucetSigner" type="button" class="back" hidden>Connect a wallet signer</button>
         <form id="faucetForm" hidden><dl id="faucetTerms"></dl>
-          <label id="faucetUnlock">Пароль локального гаманця<input id="faucetPassword" type="password" maxlength="1024" autocomplete="off"></label>
-          <button class="primary">Підписати запит до крана</button><button id="cancelFaucet" type="button">Скасувати</button>
+          <label id="faucetUnlock">Local wallet password<input id="faucetPassword" type="password" maxlength="1024" autocomplete="off"></label>
+          <button class="primary">Sign faucet claim</button><button id="cancelFaucet" type="button">Cancel</button>
         </form>
         <p id="faucetStatus" role="status"></p>
-        <a id="faucetTx" class="quiet" target="_blank" rel="noreferrer" hidden>Переглянути транзакцію у FLOPScan ↗</a>
-        <button id="checkFaucet" class="back" type="button" hidden>Перевірити той самий запит</button>
-        <details><summary>Запит через агента в терміналі</summary><p id="faucetPrompt"></p></details>
+        <a id="afterGrant" class="primary next-action" href="/#funding" hidden>Check balance and continue →</a>
+        <a id="faucetTx" class="quiet" target="_blank" rel="noreferrer" hidden>View transfer on FLOPScan ↗</a>
+        <button id="checkFaucet" class="back" type="button" hidden>Check existing claim</button>
+        <details><summary>Claim with a terminal agent</summary><p id="faucetPrompt"></p></details>
       </section>
     </section>
-</main></body></html>
+<p id="notice" role="status">Opening your local profile…</p><button id="resume" class="back" hidden>Reload saved state</button></div>
+<aside class="route-card"><h2 id="railTitle">Setup path</h2><div id="walletContext" hidden><small>Wallet address</small><code id="toolAddress"></code><small>Signing access</small><strong id="toolSigner"></strong></div><ol class="steps" aria-label="Setup stages"><li><strong>Identity</strong><small>Create or restore a wallet</small></li><li><strong>Funding</strong><small>Claim your starter FLOP</small></li><li><strong>Inference</strong><small>Pay an independent miner</small></li><li><strong>Refill</strong><small>Check faucet eligibility</small></li><li><strong>Registration</strong><small>Review and reserve the stake</small></li><li><strong>Agent profile</strong><small>Verify network confirmation</small></li></ol><a class="return-setup" href="/#funding" hidden>Resume agent setup →</a></aside></div></main></body></html>

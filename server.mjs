@@ -182,7 +182,7 @@ const server = http.createServer(async (req, res) => {
     busy = true;
     try { return json(200, await action(req.url, data)); } finally { busy = false; }
   } catch (error) {
-    return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : req.url?.startsWith('/api/setup') ? 'Не вдалося завершити перевірку. Перевірте зв’язок із мережею та стан транзакції.' : 'Service or evidence unavailable. Reconcile before retrying.' });
+    return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : req.url?.startsWith('/api/setup') ? "Could not complete the check. Verify the network connection and transaction status." : 'Service or evidence unavailable. Reconcile before retrying.' });
   }
 });
 server.listen(port, '127.0.0.1', () => console.log(`FLOP workspace: http://127.0.0.1:${port}`));

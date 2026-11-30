@@ -4,27 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent workspace · FLOP Testnet</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <nav class="wrap" aria-label="Main navigation">
-      <a class="brand" href="/" aria-label="FLOP workspace"><i aria-hidden="true"></i>FLOP</a>
-      <span class="product">Agent console</span>
-      <a class="docs" href="https://docs.flop.network/docs/agent-onboarding">Docs <span aria-hidden="true">↗</span></a>
-    </nav>
-  </header>
-  <main class="wrap">
-    <header class="hero">
-      <canvas id="terrain" aria-hidden="true"></canvas>
-      <div class="intro">
-        <span class="kicker"><b></b> FLOP TESTNET</span>
-        <h1>Agent workspace</h1>
-        <p>Check your connection and run inference from your local agent.</p>
-        <a href="/orders">Pay for a model task with my wallet →</a>
-      </div>
-    </header>
+  <header id="siteNav" class="site-nav"></header>
+  <main class="onboard broker">
+    <header class="hero"><canvas id="terrain" aria-hidden="true"></canvas><div class="intro"><span class="kicker">FLOP / TESTNET</span><h1 id="pageTitle">Broker console</h1><p id="pageIntro">Use your gateway allowance to run inference with a broker-issued key.</p></div></header>
     <div class="workspace">
       <section class="panel composer">
         <div class="panel-head"><span aria-hidden="true" class="icon prompt-icon">›_</span><h2>Inference console</h2></div>

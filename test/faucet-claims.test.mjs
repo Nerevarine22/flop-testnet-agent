@@ -49,8 +49,8 @@ test('changed faucet terms or a different signing key prevent submission', async
   const ui = createFaucetClaims(dir, { wallet: () => ({ address }), rules: async () => ({ ...terms, open }),
     unlock: async () => ({ publicKey: new Uint8Array(32), lock() {} }), claim: () => assert.fail('unexpected submission') });
   const draft = await ui.preview(); open = false;
-  await assert.rejects(ui.submit({ ...draft, confirm: true }), /Умови/);
+  await assert.rejects(ui.submit({ ...draft, confirm: true }), /terms changed/);
   await assert.rejects(ui.preview()); open = true;
-  await assert.rejects(ui.submit({ ...await ui.preview(), confirm: true }), /адресі/);
+  await assert.rejects(ui.submit({ ...await ui.preview(), confirm: true }), /wallet address/);
   assert.equal(ui.current(address), null);
 });

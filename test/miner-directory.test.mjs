@@ -41,8 +41,8 @@ test('a directory selection uses the current published identity and budget, inde
   assert.equal(task.directoryId, item.id);
   await assert.rejects(resolveTask({ ...input, cap: '0.2' }, payer, directory, discover), /0\.9 FLOP/);
   ready = false;
-  await assert.rejects(resolveTask(input, payer, directory, discover), /недоступний/);
+  await assert.rejects(resolveTask(input, payer, directory, discover), /no longer available/);
   ready = true; network = 'devnet';
-  await assert.rejects(resolveTask(input, payer, directory, discover), /недоступний/);
+  await assert.rejects(resolveTask(input, payer, directory, discover), /no longer available/);
   assert.equal(checks, 1);
 });

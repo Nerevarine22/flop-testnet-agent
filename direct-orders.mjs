@@ -28,7 +28,7 @@ export function createOrders(directory, {
   for (const row of rows.filter(r => !finished(r) && !r.channelId)) save(row.id, { phase: 'failed' });
   function find(id) {
     const row = rows.find(r => r.id === id && r.address === wallet().address);
-    if (!row) throw new Refusal('Замовлення цього гаманця не знайдено.');
+    if (!row) throw new Refusal("Order not found for this wallet.");
     return row;
   }
   function summary(row) {
@@ -52,7 +52,7 @@ export function createOrders(directory, {
     const pair = await unlock(w, input.password, input.keyfile);
     if (!computeChannel.sameSessionAccount(pair.publicKey, w.address)) {
       pair.lock();
-      throw new Refusal('Цей файл гаманця належить іншій адресі.');
+      throw new Refusal("This wallet file belongs to a different address.");
     }
     return pair;
   }
@@ -61,7 +61,7 @@ export function createOrders(directory, {
     check,
     async quote(input) {
       const address = wallet().address;
-      if (!address) throw new Refusal('Спочатку підключіть гаманець у майстрі.');
+      if (!address) throw new Refusal("Connect a wallet in Agent setup first.");
       const task = await resolveTask(input, address);
       const details = await preview(task);
       for (const [id, q] of drafts) if (q.expires < Date.now()) drafts.delete(id);
@@ -72,19 +72,19 @@ export function createOrders(directory, {
     },
     async submit(input) {
       const w = wallet();
-      if (input.confirm !== true) throw new Refusal('Спочатку перегляньте й підтвердьте суму.');
+      if (input.confirm !== true) throw new Refusal("Review and confirm the amount first.");
       const previous = rows.find(r => r.id === input.id && r.address === w.address);
       if (previous) return summary(previous);
       const q = drafts.get(input.id);
-      if (!q || q.address !== w.address || q.expires <= Date.now()) throw new Refusal('Термін пропозиції минув. Оновіть розрахунок.');
+      if (!q || q.address !== w.address || q.expires <= Date.now()) throw new Refusal("Offer expired. Request a new estimate.");
       if (rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
-        throw new Refusal('Спочатку перевірте результат попереднього замовлення.');
+        throw new Refusal("Check the outcome of the previous order first.");
       const pair = await pairFor(w, input);
       try {
         const duplicate = rows.find(r => r.id === q.id);
         if (duplicate) { pair.lock(); return summary(duplicate); }
         if (q.expires <= Date.now() || rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
-          throw new Refusal('Оновіть замовлення та перевірте попередній платіж.');
+          throw new Refusal("Refresh the order and check the previous payment.");
         const { id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock } = q;
         commit([{ id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock, phase: 'ordered', created: Date.now() }, ...rows]);
         drafts.delete(id);
@@ -102,7 +102,7 @@ export function createOrders(directory, {
     async finish(input) {
       const row = find(input.id);
       if (input.confirm !== true || !row.finalizeFee || row.finalizeFee !== input.fee ||
-          running.has(row.id) || finished(row) || row.finalizeAttempt) throw new Refusal('Оновіть стан і підтвердьте комісію завершення.');
+          running.has(row.id) || finished(row) || row.finalizeAttempt) throw new Refusal("Refresh the status and confirm the finalization fee.");
       const pair = await pairFor(wallet(), input);
       try { await finalize(row, pair, patch => save(row.id, patch)); }
       finally { pair.lock(); }

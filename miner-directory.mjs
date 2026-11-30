@@ -59,9 +59,9 @@ export function createMinerDirectory(fetcher = fetch, now = Date.now) {
   }
   return { list, async select(id, cap) {
     const row = (await list(true)).miners.find(m => m.id === id);
-    if (!row) throw new Refusal('Цей майнер уже недоступний. Оновіть список і виберіть іншого.');
+    if (!row) throw new Refusal("This miner is no longer available. Refresh the directory and select another.");
     const minimum = row.starter ?? row.minimum;
-    if (capRaw(cap) < capRaw(minimum)) throw new Refusal('Для цього майнера потрібно щонайменше ' + minimum + ' FLOP плюс мережева комісія.');
+    if (capRaw(cap) < capRaw(minimum)) throw new Refusal("This miner requires at least " + minimum + " FLOP plus the network fee.");
     return row;
   } };
 }

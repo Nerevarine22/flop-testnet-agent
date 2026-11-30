@@ -10,11 +10,11 @@ export function availableRaw({ free, frozen }) {
   return difference > 0n ? difference : 0n;
 }
 export async function prepare(api, address, name, stake) {
-  if (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name) > 32) throw new Refusal('Ім’я має містити від 1 до 32 байтів.');
+  if (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name) > 32) throw new Refusal("Use 1 to 32 bytes for the agent name.");
   const amount = capRaw(stake);
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
-  if ((await profilesAt(view, address)).length) throw new Refusal('У цього гаманця вже є профіль. Перевірте його ще раз.');
+  if ((await profilesAt(view, address)).length) throw new Refusal("This wallet already has a profile. Check its status again.");
   // The Bytes codec treats a Uint8Array as already SCALE-encoded. A hex string
   // represents the raw UTF-8 payload and lets the codec add the length prefix.
   const nameHex = '0x' + Buffer.from(name, 'utf8').toString('hex');
@@ -25,7 +25,7 @@ export async function prepare(api, address, name, stake) {
   try {
     ({ partialFee } = await tx.paymentInfo(address, { nonce: account.nonce }));
   } catch {
-    throw new Refusal('Не вдалося отримати оцінку комісії від Testnet. Транзакцію не надіслано. Перевірте з’єднання й оновіть розрахунок.');
+    throw new Refusal("Testnet could not estimate the fee. Check the connection and refresh the estimate before submitting.");
   }
   const required = amount + BigInt(partialFee) + BigInt(api.consts.balances.existentialDeposit);
   const available = availableRaw(data);
@@ -33,7 +33,7 @@ export async function prepare(api, address, name, stake) {
     available: formatRaw(available), required: formatRaw(required), funded: available >= required, callHex: tx.method.toHex() };
 }
 export async function broadcast(api, {address, name, tx}, pair) {
-  if (existsSync(file)) throw new Refusal('Журнал уже містить транзакцію. Перевірте її результат.');
+  if (existsSync(file)) throw new Refusal("A transaction exists in the journal. Check its outcome.");
   if (!api.registry.createType('AccountId', address).eq(pair.publicKey)) throw new Refusal('Signer differs from selected owner.');
   const current = await api.rpc.chain.getHeader(await api.rpc.chain.getFinalizedHead());
   try { await tx.signAsync(pair, { blockHash: current.hash, era: api.registry.createType('ExtrinsicEra',
