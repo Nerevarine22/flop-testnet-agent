@@ -155,7 +155,7 @@ function openImport(derivedAddress = '') {
   el('importTitle').textContent = importingDid ? 'Ваша адреса FLOP за ключем DID' : 'Підключіть наявний гаманець';
   el('importHelp').textContent = importingDid
     ? 'Перевірте адресу. Введіть ключ цього DID для підпису або зніміть позначку, щоб підключити лише публічну адресу.'
-    : 'Введіть адресу SS58 або зареєстрований did:flop. Якщо ваш TechnoCore DID має окремий ключ, тут він зберігається як публічний ідентифікатор. Платежі підписує вибраний гаманець.';
+    : 'Додайте ключ підпису до показаної адреси. Браузер перевірить, що ключ належить цьому гаманцю.';
   el('did').value = importingDid ? el('sourceDid').value.trim() : state.did || '';
   el('did').readOnly = importingDid || Boolean(state.address || state.did);
   el('address').value = derivedAddress || state.address || '';
@@ -171,23 +171,53 @@ function togglePhrase() {
   if (!enabled) clearSecrets();
 }
 function clearSecrets() {
-  for (const id of ['seedWords','seedPath','importPassword','importRepeat']) el(id).value = '';
+  for (const id of ['seedWords','seedPath','importPassword','importRepeat','restorePassword','restoreFile']) el(id).value = '';
 }
 window.addEventListener('pagehide', clearSecrets);
 el('withPhrase').onchange = togglePhrase;
-el('existing').onclick = el('addSigner').onclick = () => openImport();
+el('addSigner').onclick = () => openImport();
 el('fromDid').onclick = () => {
+  el('restoreBackup').reset();
   el('sourceDid').value = state.did || '';
   el('sourceDid').readOnly = Boolean(state.did);
   show('deriveWallet', 0);
 };
-el('deriveWallet').onsubmit = e => { e.preventDefault(); run('Обчислюємо адресу FLOP…', async () => {
+el('deriveAddress').onsubmit = e => { e.preventDefault(); run('Обчислюємо адресу FLOP…', async () => {
   const crypto = await walletCrypto();
   const did = el('sourceDid').value.trim();
   if (!/^did:key:z[1-9A-HJ-NP-Za-km-z]{46,50}$/.test(did)) throw Error('Введіть повний публічний DID Ed25519, який починається з did:key:z6Mk.');
   const bytes = crypto.base58Decode(did.slice(9));
   if (bytes.length !== 34 || bytes[0] !== 0xed || bytes[1] !== 0x01) throw Error('Цей DID має інший формат ключа. Для гаманця потрібен Ed25519.');
   openImport(crypto.encodeAddress(bytes.subarray(2), 42));
+}); };
+el('restoreBackup').onsubmit = e => { e.preventDefault(); run('Перевіряємо резервну копію на цьому пристрої…', async () => {
+  const file = el('restoreFile').files[0];
+  if (!file || file.size > 65536) throw Error('Виберіть JSON-файл резервної копії майстра.');
+  const crypto = await walletCrypto();
+  let pair, did, address, keyfile;
+  try {
+    const json = JSON.parse(await file.text());
+    if (json.encoding?.version !== '3' || JSON.stringify(json.encoding.content) !== '["pkcs8","ed25519"]' ||
+        JSON.stringify(json.encoding.type) !== '["scrypt","xsalsa20-poly1305"]' || typeof json.encoded !== 'string') throw Error();
+    pair = new window.polkadotKeyring.Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(json);
+    pair.decodePkcs8(el('restorePassword').value);
+    const proof = window.crypto.getRandomValues(new Uint8Array(32));
+    if (!window.polkadotUtil.u8aEq(crypto.decodeAddress(json.address), pair.publicKey) ||
+        !crypto.ed25519Verify(proof, pair.sign(proof), pair.publicKey)) throw Error();
+    address = pair.address;
+    did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
+    keyfile = { address, encoded: json.encoded, encoding: json.encoding, meta: {} };
+  } catch {
+    throw Error('Не вдалося відкрити копію Ed25519. Перевірте файл і пароль.');
+  } finally {
+    pair?.lock();
+    el('restorePassword').value = '';
+  }
+  if (state.did && state.did !== did) throw Error('Ця копія належить іншому DID.');
+  await action('wallet', { mode: 'existing', did, address, keyfile });
+  el('restoreBackup').reset();
+  await load();
+  el('notice').textContent = 'DID та гаманець відновлено. Звірте адресу з початковою.';
 }); };
 async function walletCrypto() {
   for (const [lib, globalName] of [['util','polkadotUtil'],['util-crypto','polkadotUtilCrypto'],['keyring','polkadotKeyring']]) {
@@ -239,7 +269,8 @@ el('download').onclick = () => run('Готуємо зашифрований фа
   el('notice').textContent = 'Копію передано на завантаження. Зберігайте пароль окремо.';
 });
 el('fresh').onclick = () => show('newWallet', 0);
-for (const b of document.querySelectorAll('form > .back')) b.onclick = () => {
+for (const b of document.querySelectorAll('form > .back[type="button"]')) b.onclick = () => {
+  clearSecrets();
   b.form.reset();
   if (state.address) { history.replaceState(null, '', '/'); run('Відкриваємо гаманець…', load); }
   else show('choose', 0);

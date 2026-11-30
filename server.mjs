@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { parseArgs } from 'node:util';
 import { createWizard, wizardState } from './wizard.mjs';
 import { selectedWallet } from './wizard-wallet.mjs';
 import { readFileSync, existsSync } from 'node:fs';
@@ -10,6 +11,9 @@ import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
+const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
+const port = Number(values.port);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid local port.');
 if (existsSync('.env')) process.loadEnvFile('.env');
 let { address, did } = selectedWallet();
 const wizard = createWizard();
@@ -143,7 +147,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" +
     (req.url === '/' ? "; script-src 'self' 'wasm-unsafe-eval'" : ''));
-  if (!['127.0.0.1:4173','localhost:4173'].includes(req.headers.host)) return json(403, { error: 'Invalid host' });
+  if (![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host)) return json(403, { error: 'Invalid host' });
   try {
     if (req.method === 'GET' && Object.hasOwn(files, req.url)) {
       const [name, type] = files[req.url];
@@ -173,4 +177,4 @@ const server = http.createServer(async (req, res) => {
     return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : req.url?.startsWith('/api/setup') ? 'Не вдалося завершити перевірку. Перевірте зв’язок із мережею та стан транзакції.' : 'Service or evidence unavailable. Reconcile before retrying.' });
   }
 });
-server.listen(4173, '127.0.0.1', () => console.log('FLOP workspace: http://127.0.0.1:4173'));
+server.listen(port, '127.0.0.1', () => console.log(`FLOP workspace: http://127.0.0.1:${port}`));
