@@ -1,1 +1,54 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FLOP Agent Starter</title><link rel="stylesheet" href="/style.css"></head><body><main><header><div class="eyebrow">LOCAL WORKSPACE / TESTNET</div><h1>FLOP Agent Starter<span>.</span></h1><p>Connect an identity, check readiness and try real inference.</p></header><section class="panel"><div class="sectiontitle"><h2>01 / Identity &amp; network</h2><button id="refresh">Refresh status</button></div><div id="status" class="grid">Checking public services…</div><p class="note">First time? Stop the server and run <code>npm run setup</code>. Keep your dedicated Testnet secrets local. Faucet and credential setup are guided in the README.</p></section><section class="panel"><h2>02 / Inference</h2><label>Model<select id="model"></select></label><label>Your real task<textarea id="prompt" placeholder="Ask a useful question or provide a task you actually need."></textarea></label><label class="check"><input id="confirm" type="checkbox"> I authorize this single request (up to 128 output tokens; actual charges depend on the gateway).</label><button id="send" disabled>Send request</button><p class="note">No automatic requests or retries. A response is not proof of a voucher.</p><pre id="output" aria-live="polite"></pre></section><section class="panel"><h2>03 / Session history</h2><p class="note">Local response history. On-chain settlement must be verified independently.</p><div id="history"></div></section><footer>Independent community starter · Testnet only · <a href="https://docs.flop.network/docs/agent-onboarding">Official docs</a></footer></main><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent workspace · FLOP Testnet</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="wrap" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="FLOP workspace"><i aria-hidden="true"></i>FLOP</a>
+      <span class="product">Agent console</span>
+      <a class="docs" href="https://docs.flop.network/docs/agent-onboarding">Docs <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <header class="hero">
+      <canvas id="terrain" aria-hidden="true"></canvas>
+      <div class="intro">
+        <span class="kicker"><b></b> FLOP TESTNET</span>
+        <h1>Agent workspace</h1>
+        <p>Check your connection and run inference from your local agent.</p>
+      </div>
+    </header>
+    <div class="workspace">
+      <section class="panel composer">
+        <div class="panel-head"><span aria-hidden="true" class="icon prompt-icon">›_</span><h2>Inference console</h2></div>
+        <form id="request-form">
+          <label for="model">Model</label>
+          <select id="model" disabled><option>Checking model catalog…</option></select>
+          <label for="prompt">Prompt</label>
+          <textarea id="prompt" maxlength="8000" placeholder="Describe the task you want the model to work on."></textarea>
+          <label class="confirm"><input id="confirm" type="checkbox"><span>Authorize this single request<small>Up to 128 output tokens. Gateway charges may apply.</small></span></label>
+          <div class="actions"><button id="send" type="submit" disabled>Send request <span aria-hidden="true">↗</span></button><span id="hint" role="status">Checking connection…</span></div>
+        </form>
+        <section class="response" id="response" hidden><h3>Response</h3><pre id="output" aria-live="polite"></pre></section>
+      </section>
+      <aside class="panel connection">
+        <div class="panel-head"><span aria-hidden="true" class="icon net-icon">⌁</span><h2>Connection</h2><button id="refresh" type="button">Refresh</button></div>
+        <div id="status" aria-live="polite"><p class="muted">Checking public services…</p></div>
+        <details><summary>Local setup</summary><p>For first-time setup, stop the server and run <code>npm run setup</code> locally. Follow the project README for faucet and credential setup.</p></details>
+      </aside>
+    </div>
+    <section class="panel journal">
+      <div class="panel-head"><span aria-hidden="true" class="icon log-icon">≡</span><h2>Session history</h2><span class="count" id="count" hidden></span></div>
+      <div id="history"><p class="muted">Loading session history…</p></div>
+      <p class="footnote">Verify settlement and vouchers in the <a href="https://testnet.flopscan.io/">Testnet explorer ↗</a>.</p>
+    </section>
+  </main>
+  <footer class="wrap">FLOP Agent Starter <span>Independent community project</span></footer>
+</body>
+</html>
