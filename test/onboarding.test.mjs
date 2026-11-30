@@ -77,9 +77,9 @@ test('channel evidence distinguishes pooled payer, voucher source and canonical 
   const hash = '0x' + 'a'.repeat(64), channel = '0x' + 'b'.repeat(64);
   const owner = field('wallet');
   const credits = [field('instrument'), { eq: v => v === owner }, '17'];
-  let agentSource = true, canonical = hash;
+  let agentSource = true, canonical = hash, issueEvent = 'Issued';
   const view = { query: {
-    system: { events: async () => [event('system','ExtrinsicSuccess'), event('computeChannel','Settled',[field(channel),'19']), event('ledger','Credited',credits)] },
+    system: { events: async () => [event('system','ExtrinsicSuccess'), event('computeChannel','Settled',[field(channel),'19']), event('ledger',issueEvent,credits)] },
     computeChannel: { channels: async () => ({ unwrap: () => ({ state: { isClosed: true }, agent: owner, miner: field('miner') }) }) },
     ledger: { instruments: async () => ({ isSome: true, unwrap: () => ({ source: { isAgent: agentSource }, genesis: field(genesis) }) }) }
   } };
@@ -88,6 +88,8 @@ test('channel evidence distinguishes pooled payer, voucher source and canonical 
     getFinalizedHead: async () => hash, getBlock: async () => ({ block: { extrinsics: [null, { method: { section: 'computeChannel' }, hash: field('tx') }] } })
   } } };
   const check = address => verifyPayment(address, channel, hash + ':1', async () => api);
+  assert.equal((await check('wallet')).voucherUnits, '17');
+  issueEvent = 'Credited';
   assert.equal((await check('wallet')).voucherUnits, '17');
   assert.equal((await check('different')).voucherUnits, null);
   agentSource = false;

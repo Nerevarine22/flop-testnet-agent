@@ -53,6 +53,7 @@ navigation.innerHTML = `<div class="nav-inner">
   <button type="button" id="navToggle" aria-expanded="false" aria-controls="mainNav">Menu</button>
   <nav id="mainNav" aria-label="Main navigation">
     <a href="/" data-area="setup">Agent setup</a>
+    <a href="/agent" data-area="agent">My agent</a>
     <a href="/orders" data-area="orders">Model orders</a>
     <a href="/workspace" data-area="broker">Broker console</a>
     <a href="/#agentFaucet" data-area="faucet">Faucet</a>
@@ -70,7 +71,7 @@ navigation.addEventListener('keydown', event => {
   }
 });
 function highlightArea() {
-  const area = location.pathname === '/orders' ? 'orders' : location.pathname === '/workspace' ? 'broker' :
+  const area = location.pathname === '/agent' ? 'agent' : location.pathname === '/orders' ? 'orders' : location.pathname === '/workspace' ? 'broker' :
     location.hash === '#backup' ? 'recovery' : location.hash === '#agentFaucet' ? 'faucet' : 'setup';
   for (const link of navigation.querySelectorAll('[data-area]')) {
     if (link.dataset.area === area) link.setAttribute('aria-current', 'page');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeAddress } from '@polkadot/util-crypto';
@@ -21,6 +21,18 @@ function fixture(t, overrides = {}) {
     inspect: async () => ({}), ...overrides };
   return { orders: createOrders(directory, deps), directory, deps };
 }
+test('checking a previously paid order recovers voucher issuance without repeating the order', async t => {
+  const { directory, deps } = fixture(t);
+  const evidence = { payerMatches: true, blockHash: 'block', index: 9, txHash: 'hash', miner, voucherUnits: null };
+  const row = { id: 'old', phase: 'paid', address, channelId, evidence };
+  writeFileSync(join(directory, 'direct-orders.json'), JSON.stringify([row]));
+  const orders = createOrders(directory, { ...deps, verify: async (payer, channel, event) => {
+    assert.deepEqual([payer, channel, event], [address, channelId, 'block:9']);
+    return { ...evidence, voucherUnits: '1000000000000000000' };
+  } });
+  assert.equal((await orders.check('old')).evidence.voucherUnits, '1000000000000000000');
+  assert.equal(createOrders(directory, deps).list()[0].phase, 'paid');
+});
 test('wallet order requires consent and sends the reviewed task once across concurrent confirmations and restart', async t => {
   let calls = 0, finish;
   const wait = new Promise(r => { finish = r; });

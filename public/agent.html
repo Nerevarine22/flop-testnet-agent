@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>My agent · FLOP Testnet</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
+  <script src="/app.js" defer></script><script src="/agent.js" defer></script>
+</head>
+<body>
+<header id="siteNav" class="site-nav"></header>
+<main class="onboard agent-page">
+  <header class="hero"><div class="intro"><h1>My agent</h1><p>Wallet balances, registered identities and payments to miners.</p></div></header>
+  <div class="agent-toolbar"><p id="agentStatus" role="status" class="working">Opening the local profile…</p><button type="button" class="back" id="reloadAgent" disabled>Refresh</button></div>
+  <section class="guide panel" id="agentEmpty" hidden><h2>Connect your identity</h2><p>Create or restore a wallet to see its agent profile.</p><a class="next-action" href="/">Open agent setup</a></section>
+  <div id="agentData" hidden>
+    <section class="agent-metrics" aria-label="Wallet overview">
+      <article class="panel"><h2>Available balance</h2><strong id="agentBalance">—</strong><small id="agentReserved">FLOP on the finalized chain</small></article>
+      <article class="panel"><h2>Agent vouchers</h2><div id="agentVouchers">—</div><small>Current holdings in voucher base units</small></article>
+      <article class="panel"><h2>Paid to miners</h2><strong id="agentSpent">—</strong><small id="agentCount"></small></article>
+    </section>
+    <div class="agent-columns">
+      <section class="panel guide"><h2>Identity</h2>
+        <div id="agentProfiles"></div>
+        <dl><dt>Wallet address</dt><dd id="agentWallet"></dd><dt id="didLabel">Local DID</dt><dd id="agentDid"></dd></dl>
+        <a class="quiet" id="accountExplorer" target="_blank" rel="noreferrer">View wallet on FLOPScan</a>
+      </section>
+      <section class="panel guide"><h2>Miner payments</h2>
+        <p class="muted" id="paymentScope"></p>
+        <ul id="agentPayments"></ul><a class="quiet" href="/orders#history">Open order history</a>
+      </section>
+    </div>
+    <a id="agentBlock" class="quiet" target="_blank" rel="noreferrer" hidden>View finalized snapshot block</a>
+  </div>
+</main></body></html>

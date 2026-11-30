@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from '
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { computeChannel } from '@flop-labs/sdk';
-import { formatRaw } from './chain.mjs';
+import { formatRaw, verifyPayment } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
 import { checkDirect, resolveTask, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
@@ -10,7 +10,7 @@ import { checkDirect, resolveTask, finalizeDirect, performDirect, previewDirect 
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
 export function createOrders(directory, {
   wallet = selectedWallet, unlock = signingPair, preview = previewDirect, perform = performDirect,
-  inspect = checkDirect, finalize = finalizeDirect
+  inspect = checkDirect, finalize = finalizeDirect, verify = verifyPayment
 } = {}) {
   const file = join(directory, 'direct-orders.json');
   let rows = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
@@ -40,6 +40,14 @@ export function createOrders(directory, {
   }
   async function check(id) {
     const row = find(id);
+    if (row.phase === 'paid' && row.evidence?.payerMatches && row.evidence.voucherUnits == null) {
+      const e = row.evidence;
+      const fresh = await verify(row.address, row.channelId, e.blockHash + ':' + e.index);
+      if (fresh.payerMatches && fresh.txHash === e.txHash && fresh.miner === e.miner && fresh.voucherUnits) {
+        commit(rows.map(r => r.id === id ? { ...r, evidence: { ...r.evidence, voucherUnits: fresh.voucherUnits } } : r));
+      }
+      return summary(find(id));
+    }
     if (row.channelId && !finished(row)) {
       if (!checking.has(id)) checking.set(id, Promise.resolve().then(() => inspect(row)).then(patch => {
         if (Object.keys(patch).length) save(id, patch);

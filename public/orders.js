@@ -213,6 +213,16 @@ function draw() {
     }
     if (r.message) article.append(node('p', r.message));
     addNextStep(article, r);
+    if (r.phase === 'paid' && r.evidence?.payerMatches && r.evidence.voucherUnits == null) {
+      const verify = node('button', 'Check voucher issuance');
+      verify.className = 'back';
+      verify.onclick = () => run(async () => {
+        await refresh(r.id);
+        el('notice').textContent = orders.find(order => order.id === r.id)?.evidence?.voucherUnits
+          ? 'Agent voucher issuance verified.' : 'No agent voucher issuance verified for this transaction.';
+      });
+      article.append(verify);
+    }
     if (!terminal(r) && r.channelId) {
       const check = node('button', "Check payment");
       check.className = 'back'; check.onclick = () => run(async () => { await refresh(r.id); el('notice').textContent = "Order status updated."; });

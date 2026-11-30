@@ -60,7 +60,7 @@ export async function verifyPayment(address, channelId, terminalEvent, connect =
   if (!payerMatches) return result;
   // A single direct channel settlement may credit several earning instruments.
   // Resolve the descriptor at the event block and report only the agent beneficiary.
-  for (const e of events.filter(e => e.section === 'ledger' && e.method === 'Credited')) {
+  for (const e of events.filter(e => e.section === 'ledger' && ['Issued', 'Credited'].includes(e.method))) {
     const [instrument, beneficiary, units] = e.data;
     if (!beneficiary.eq(channel.agent) || BigInt(units) <= 0n) continue;
     const descriptor = await at.query.ledger.instruments(instrument);

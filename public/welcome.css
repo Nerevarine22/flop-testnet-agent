@@ -14,6 +14,20 @@ body { min-height: 100vh; }
 .site-nav nav .explorer { margin-left: auto; }
 #navToggle { display: none; }
 .onboard { padding-bottom: 48px; }
+.agent-toolbar, .agent-metrics, .agent-columns { display: grid; gap: 16px; margin-bottom: 16px; }
+.agent-toolbar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; color: var(--muted); }
+.agent-toolbar button { padding: 9px 16px; }
+.agent-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px),1fr)); }
+.agent-metrics h2 { color: var(--muted); font-size: 1rem; font-weight: 550; letter-spacing: 0; }
+.agent-metrics strong { display: block; margin: 6px 0; color: var(--ink); font: 650 clamp(1.12rem,2vw,1.55rem)/1.3 var(--mono); overflow-wrap: anywhere; }
+.agent-metrics code { font-size: .8rem; overflow-wrap: anywhere; }
+.agent-columns { grid-template-columns: repeat(auto-fit,minmax(min(100%, 320px),1fr)); align-items: start; }
+.agent-columns > .guide + .guide { margin: 0; }
+#agentVouchers strong { font-size: 1.05rem; line-height: 1.8; }
+.agent-columns dd, .agent-columns code { font-family: var(--mono); font-size: .86rem; }
+.registered-agent { border-left: 2px solid var(--cyan); padding-left: 12px; margin: 16px 0; }
+#agentPayments { margin: 14px 0; list-style: none; padding: 0; }
+#agentPayments li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
 .hero { background: transparent; padding: 0; margin: 29px 0 23px; border-radius: 0; }
 .hero .intro { max-width: 100%; }
 .hero h1, .guide h2, .route-card h2, .broker h2 { font-family: var(--mono); color: var(--ink); }

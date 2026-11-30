@@ -11,6 +11,7 @@ import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 import { createFaucetClaims } from './faucet-claims.mjs';
+import { agentSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
 const port = Number(values.port);
@@ -138,6 +139,8 @@ async function action(path, data) {
 const files = { '/': ['welcome.html','text/html'], '/workspace': ['index.html','text/html'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
 files['/orders'] = ['orders.html', 'text/html'];
 files['/orders.js'] = ['orders.js', 'text/javascript'];
+files['/agent'] = ['agent.html', 'text/html'];
+files['/agent.js'] = ['agent.js', 'text/javascript'];
 for (const lib of ['util','util-crypto','keyring']) {
   files['/wallet-lib/' + lib + '.js'] = ['../node_modules/@polkadot/' + lib + '/bundle-polkadot-' + lib + '.js', 'text/javascript'];
 }
@@ -162,6 +165,20 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/setup') {
       const state = wizardState();
       return json(200, { ...state, faucetClaim: faucetClaims.current(state.address), csrf });
+    }
+    if (req.method === 'GET' && req.url === '/api/agent') {
+      const { address, did } = selectedWallet();
+      return json(200, { address, did, spending: minerSpending(address, orders.list()) });
+    }
+    if (req.method === 'GET' && req.url === '/api/agent/network') {
+      const { address } = selectedWallet();
+      if (!address) return json(409, { error: 'Connect a wallet in Agent setup.' });
+      return json(200, await agentSnapshot(address));
+    }
+    if (req.method === 'GET' && req.url === '/api/agent/payments') {
+      const { address } = selectedWallet();
+      if (!address) return json(409, { error: 'Connect a wallet in Agent setup.' });
+      return json(200, { address, spending: await indexedMinerSpending(address) });
     }
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
