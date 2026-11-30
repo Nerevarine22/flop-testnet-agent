@@ -61,6 +61,15 @@ async function load() {
   const r = await fetch('/api/setup');
   if (!r.ok) throw Error('Не вдалося відкрити налаштування.');
   state = await r.json();
+  el('walletTools').hidden = el('toolLinks').hidden = !state.address;
+  el('faucetPrompt').textContent = 'Перевір умови крана FLOP Testnet для адреси ' + state.address + ' командою npm run faucet' +
+    (state.faucetProfile ? ' з параметром --profile для папки ' + state.faucetProfile : ' для активного профілю') +
+    '. Покажи суму за правилами крана. Подай один запит після мого підтвердження та перевір фіналізацію.';
+  el('backup').hidden = !state.wizardKey;
+  el('toolLinks').querySelector('a').hidden = !state.wizardKey;
+  el('exportSeed').hidden = !state.did?.startsWith('did:key:z6Mk');
+  if (['#backup','#agentFaucet'].includes(location.hash) && state.address)
+    requestAnimationFrame(() => el(location.hash.slice(1)).scrollIntoView());
   if (location.hash === '#signer' && state.phraseImport && state.address && state.signer === 'external') return openImport();
   if (state.record) return terminal(state.record);
   if (!state.address) {
@@ -71,7 +80,6 @@ async function load() {
   }
   show('owner', 0);
   el('ownerAddress').textContent = state.address;
-  el('backup').hidden = !state.wizardKey;
   el('addSigner').hidden = !state.phraseImport || state.signer !== 'external';
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
@@ -101,9 +109,9 @@ async function funding(available, target, includesFee) {
   const faucet = 'https://faucet.flop.network/';
   let step, title, instruction, label, href;
   if (paid) {
-    step = 3; title = 'Оплату підтверджено. Наступний крок — 10 FLOP';
-    instruction = 'Коли мине 24 години від попередньої видачі, відкрийте кран із цим самим гаманцем і запросіть 10 FLOP. Кран перевірить історію витрат і доступні ліміти. Після видачі перевірте надходження тут.';
-    label = 'Перейти до крана за 10 FLOP ↗'; href = faucet;
+    step = 3; title = 'Оплату підтверджено. Перевірте умови крана';
+    instruction = 'Якщо цей гаманець уже отримував стартову видачу, кран перевірить витрату й 24-годинний інтервал для поповнення на 10 FLOP. Якщо ви поповнили гаманець самостійно й звертаєтеся вперше, стартова видача становить 1 FLOP. Запит можна подати на сайті або через агента.';
+    label = 'Перейти до крана ↗'; href = faucet;
   } else if (!orders || pending) {
     step = 2; title = 'Перевірте оплату завдання';
     instruction = pending ? 'У вас уже є замовлення. Відкрийте його і перевірте платіж. Після фіналізації поверніться до майстра.' :
@@ -171,7 +179,7 @@ function togglePhrase() {
   if (!enabled) clearSecrets();
 }
 function clearSecrets() {
-  for (const id of ['seedWords','seedPath','importPassword','importRepeat','restorePassword','restoreFile']) el(id).value = '';
+  for (const id of ['seedWords','seedPath','importPassword','importRepeat','restorePassword','restoreFile','exportPassword']) el(id).value = '';
 }
 window.addEventListener('pagehide', clearSecrets);
 el('withPhrase').onchange = togglePhrase;
@@ -197,17 +205,27 @@ el('restoreBackup').onsubmit = e => { e.preventDefault(); run('Перевіря�
   let pair, did, address, keyfile;
   try {
     const json = JSON.parse(await file.text());
-    if (json.encoding?.version !== '3' || JSON.stringify(json.encoding.content) !== '["pkcs8","ed25519"]' ||
+    const ring = new window.polkadotKeyring.Keyring({ type: 'ed25519', ss58Format: 42 });
+    const password = el('restorePassword').value;
+    if (Object.hasOwn(json, 'seed')) {
+      if (typeof json.seed !== 'string' || !/^(0x)?[0-9a-f]{64}$/i.test(json.seed)) throw Error();
+      if (password.length < 8) throw new RangeError();
+      pair = ring.createFromUri('0x' + json.seed.replace(/^0x/i, ''));
+      keyfile = pair.toJson(password);
+    } else {
+      if (json.encoding?.version !== '3' || JSON.stringify(json.encoding.content) !== '["pkcs8","ed25519"]' ||
         JSON.stringify(json.encoding.type) !== '["scrypt","xsalsa20-poly1305"]' || typeof json.encoded !== 'string') throw Error();
-    pair = new window.polkadotKeyring.Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(json);
-    pair.decodePkcs8(el('restorePassword').value);
+      pair = ring.addFromJson(json);
+      pair.decodePkcs8(password);
+      keyfile = { address: pair.address, encoded: json.encoded, encoding: json.encoding, meta: {} };
+    }
     const proof = window.crypto.getRandomValues(new Uint8Array(32));
     if (!window.polkadotUtil.u8aEq(crypto.decodeAddress(json.address), pair.publicKey) ||
         !crypto.ed25519Verify(proof, pair.sign(proof), pair.publicKey)) throw Error();
     address = pair.address;
     did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
-    keyfile = { address, encoded: json.encoded, encoding: json.encoding, meta: {} };
-  } catch {
+  } catch (error) {
+    if (error instanceof RangeError && el('restorePassword').value.length < 8) throw Error('Для нового локального гаманця задайте пароль від 8 символів.');
     throw Error('Не вдалося відкрити копію Ed25519. Перевірте файл і пароль.');
   } finally {
     pair?.lock();
@@ -260,12 +278,32 @@ async function encryptedImport(address) {
   }
   throw Error('Ключ не відповідає показаній адресі. Перевірте початковий ключ і, для seed-фрази, шлях деривації.');
 }
-el('download').onclick = () => run('Готуємо зашифрований файл…', async () => {
-  const key = await action('backup');
-  const url = URL.createObjectURL(new Blob([JSON.stringify(key)], { type: 'application/json' }));
+function downloadJson(data, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
-  link.href = url; link.download = 'flop-testnet-keystore.json'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  link.href = url; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+el('exportSeed').onsubmit = e => { e.preventDefault(); run('Відкриваємо ключ у браузері…', async () => {
+  let clear, pair;
+  try {
+    const key = await action('backup');
+    const crypto = await walletCrypto();
+    if (key.encoding?.version !== '3' || key.encoding.content[1] !== 'ed25519') throw Error();
+    clear = crypto.jsonDecrypt(key, el('exportPassword').value);
+    // The pinned Polkadot v3 Ed25519 encoding starts with a 16-byte PKCS8 header and the 32-byte seed.
+    const seed = clear.subarray(16, 48);
+    pair = new window.polkadotKeyring.Keyring({ type: 'ed25519', ss58Format: 42 }).addFromSeed(seed);
+    const did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
+    if (did !== state.did || !window.polkadotUtil.u8aEq(pair.publicKey, crypto.decodeAddress(state.address))) throw Error();
+    downloadJson({ address: state.address, seed: window.polkadotUtil.u8aToHex(seed) }, 'flop-testnet-seed.json');
+    el('exportStatus').textContent = 'Файл з відкритим seed передано на завантаження.';
+    el('notice').textContent = '';
+  } catch { el('exportStatus').textContent = 'Не вдалося відновити спільний ключ DID і гаманця. Перевірте пароль та тип ключа Ed25519.'; el('notice').textContent = ''; }
+  finally { clear?.fill(0); pair?.lock(); el('exportPassword').value = ''; }
+}); };
+el('download').onclick = () => run('Готуємо зашифрований файл…', async () => {
+  downloadJson(await action('backup'), 'flop-testnet-keystore.json');
   el('notice').textContent = 'Копію передано на завантаження. Зберігайте пароль окремо.';
 });
 el('fresh').onclick = () => show('newWallet', 0);

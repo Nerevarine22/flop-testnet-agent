@@ -10,6 +10,7 @@
 <header class="topbar"><nav class="wrap"><a class="brand" href="/" aria-label="FLOP"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/workspace">Робоча панель ↗</a></nav></header>
 <main class="onboard">
   <h1>Реєстрація агента</h1><p class="lead">Один ключ дає агенту DID TechnoCore й адресу гаманця FLOP.</p>
+  <p id="toolLinks" hidden><a class="quiet" href="#backup">Файл відновлення</a> · <a class="quiet" href="#agentFaucet">Кран через агента</a></p>
   <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець і DID</li><li>1 FLOP</li><li>Оплата моделі</li><li>10 FLOP</li><li>Стейк</li><li>Результат</li></ol>
   <section class="panel guide" aria-live="polite">
     <section id="choose" hidden><h2>У вас уже є DID?</h2>
@@ -22,9 +23,9 @@
       <label for="repeat">Повторіть пароль</label><input id="repeat" type="password" required autocomplete="new-password">
       <button class="primary">Створити DID і гаманець</button><button class="back" type="button">Назад</button></form>
     <section id="deriveWallet" hidden><h2>Імпорт DID TechnoCore</h2>
-      <form id="restoreBackup"><p>Якщо ви створили DID у цьому майстрі, виберіть збережений JSON-файл. Браузер перевірить ваш пароль і відновить ту саму адресу.</p>
-      <label for="restoreFile">Зашифрована резервна копія</label><input id="restoreFile" type="file" required accept=".json,application/json">
-      <label for="restorePassword">Пароль резервної копії</label><input id="restorePassword" type="password" required maxlength="1024" autocomplete="off">
+      <form id="restoreBackup"><p>Виберіть JSON з адресою й seed або зашифровану копію. Для відкритого seed задайте новий пароль локального гаманця. Для зашифрованого файлу введіть його поточний пароль.</p>
+      <label for="restoreFile">Файл гаманця (.json)</label><input id="restoreFile" type="file" required accept=".json,application/json">
+      <label for="restorePassword">Пароль локального гаманця</label><input id="restorePassword" type="password" required maxlength="1024" autocomplete="off">
       <button class="primary">Відновити з копії</button></form>
       <form id="deriveAddress"><p>Також можна ввести публічний DID і підключити його ключ на наступному кроці.</p>
       <label for="sourceDid">Публічний DID Ed25519</label><input id="sourceDid" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="did:key:z6Mk…">
@@ -44,12 +45,13 @@
       <button class="primary">Підключити</button><button class="back" type="button">Назад</button></form>
     <section id="owner" hidden><h2>Перевірте профіль гаманця</h2><p>Пошукаємо агента в підтверджених записах мережі та перевіримо баланс.</p>
       <small>Адреса для Testnet</small><code id="ownerAddress"></code><a class="quiet" href="/orders">Замовити роботу моделі →</a><details id="didInfo" hidden><summary>Показати DID агента</summary><code id="walletDid"></code></details>
-      <div id="backup" hidden><p>Перед поповненням збережіть зашифровану резервну копію. За цим файлом і паролем ви зможете відновити ключ.</p><button id="download" class="back">Завантажити резервну копію</button></div>
+
       <button id="inspect" class="primary">Перевірити профіль і баланс</button>
       <button id="addSigner" class="back" hidden>Додати підпис за seed-фразою</button></section>
     <section id="funding" hidden>
       <h2 id="fundingTitle"></h2><p id="fundingSummary"></p><p id="fundingInstruction"></p>
       <a id="fundingAction" class="quiet"></a>
+
       <p id="paymentProof" hidden></p>
       <details id="externalSpend" hidden><summary>Я вже оплачував завдання поза застосунком</summary>
         <p>Якщо цей гаманець уже оплатив роботу незалежного майнера, перевірте можливість поповнення в <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">офіційному крані</a>.</p></details>
@@ -75,4 +77,13 @@
       <a class="quiet" href="/orders">Замовити роботу моделі →</a> · <a class="quiet" href="/workspace">Робоча панель</a></section>
     <p id="notice" role="status">Відкриваємо локальні налаштування…</p><button id="resume" class="back" hidden>Відновити стан</button>
   </section>
+  <section id="walletTools" class="guide panel" hidden><h2>Інструменти гаманця</h2>
+      <div id="backup" hidden><form id="exportSeed"><h3>Файл відновлення DID</h3>
+        <p>JSON містить вашу адресу SS58 і відкритий seed Ed25519. Кожен, хто отримає файл, зможе керувати DID і коштами. Зберігайте його приватно.</p>
+        <label for="exportPassword">Пароль локального гаманця</label><input id="exportPassword" type="password" required maxlength="1024" autocomplete="off">
+        <button class="primary">Завантажити адресу + seed (.json)</button></form>
+        <button id="download" class="back">Завантажити зашифровану копію</button></div>
+      <p id="exportStatus" role="status"></p>
+      <section id="agentFaucet"><h3>Кран через агента</h3><p>Передайте цей запит агенту, який працює з репозиторієм на цьому комп’ютері.</p><p id="faucetPrompt"></p></section>
+    </section>
 </main></body></html>

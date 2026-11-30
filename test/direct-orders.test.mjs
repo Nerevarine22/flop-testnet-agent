@@ -30,9 +30,11 @@ test('wallet order requires consent and sends the reviewed task once across conc
     assert.equal(q.miner, miner);
     await save({ channelId, phase: 'opening' });
     await wait;
-    save({ phase: 'answered', reply: 'Verified output', recovery: { claim: 'fixture' } });
+    save({ phase: 'answered', reply: 'Verified output', recovery: { claim: 'fixture', receipt: {
+      completionTokens: { $n: '512' }, finishReason: 'length'
+    } } });
   } });
-  const { id } = await orders.quote(task);
+  const { id } = await orders.quote({ ...task, maxTokens: 512 });
   await assert.rejects(orders.submit({ id, confirm: false }));
   const confirm = { id, confirm: true, password: 'not-persisted', keyfile: { encoded: 'not-persisted' }, cap: '8', prompt: 'changed' };
   await Promise.all([orders.submit(confirm), orders.submit(confirm)]);
@@ -44,6 +46,9 @@ test('wallet order requires consent and sends the reviewed task once across conc
   finish(); await tick();
   assert.equal(orders.list()[0].phase, 'answered');
   assert.equal(orders.list()[0].reply, 'Verified output');
+  assert.equal(orders.list()[0].completionTokens, '512');
+  assert.equal(orders.list()[0].finishReason, 'length');
+  assert.equal(orders.list()[0].maxTokens, 512);
   assert.equal(orders.list()[0].recovery, undefined);
   assert.doesNotMatch(readFileSync(join(directory, 'direct-orders.json'), 'utf8'), /not-persisted/);
 });
@@ -83,6 +88,7 @@ test('unilateral settlement is pending and requires its own fee confirmation', a
 test('wrong miner, unfinalized channel or zero budget cannot establish a payment', async () => {
   assert.throws(() => directInput({ ...task, miner: address }, address));
   assert.throws(() => directInput({ ...task, cap: '0' }, address));
+  assert.throws(() => directInput({ ...task, maxTokens: 51200 }, address));
   assert.throws(() => directInput({ ...task, endpoint: 'http://localhost' }, address));
   let peer = new Uint8Array(32);
   const api = { rpc: { chain: { getFinalizedHead: async () => 'head', getHeader: async () => ({ number: { toNumber: () => 80 } }) } },

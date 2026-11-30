@@ -10,6 +10,7 @@
 <header class="topbar"><nav class="wrap"><a class="brand" href="/"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/">До мого гаманця →</a></nav></header>
 <main class="onboard">
   <h1>Замовлення моделі</h1>
+  <p><a class="quiet" href="/#backup">Файл відновлення</a> · <a class="quiet" href="/#agentFaucet">Кран через агента</a></p>
   <p class="lead">Опишіть завдання. Майнер виконає його, а ви зможете перевірити відповідь і платіж із підключеного гаманця.</p>
   <p id="notice" role="status">Завантажуємо гаманець і замовлення…</p>
   <section class="guide panel" id="directory" aria-labelledby="minerTitle">
@@ -39,6 +40,8 @@
     </details>
     <label for="prompt">Що має зробити модель?</label>
     <textarea id="prompt" required maxlength="8000" placeholder="Наприклад, підсумуй ці нотатки й виділи три наступні кроки…"></textarea>
+    <label for="maxTokens">Максимальна довжина відповіді</label>
+    <select id="maxTokens"><option value="128">128 токенів</option><option value="512" selected>512 токенів</option><option value="1024">1024 токени</option><option value="2048">2048 токенів</option></select>
     <fieldset id="manualMiner" hidden disabled><legend>Дані від оператора майнера</legend>
       <p>Вставте посилання від оператора майнера Testnet. За його підписаною пропозицією застосунок спробує знайти гаманець майнера й модель.</p>
       <label for="endpoint">HTTPS-адреса служби майнера</label><input id="endpoint" type="url" placeholder="https://…" required spellcheck="false">

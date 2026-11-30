@@ -33,7 +33,10 @@ export function createOrders(directory, {
   }
   function summary(row) {
     const { recovery, ...publicRow } = row;
-    return { ...publicRow, running: running.has(row.id), finalizeFeeFLOP: row.finalizeFee ? formatRaw(row.finalizeFee) : null };
+    const receipt = recovery?.receipt;
+    const completionTokens = computeChannel.decodeJournalValue(receipt?.completionTokens)?.toString();
+    return { ...publicRow, maxTokens: row.maxTokens ?? 128, finishReason: receipt?.finishReason, completionTokens,
+      running: running.has(row.id), finalizeFeeFLOP: row.finalizeFee ? formatRaw(row.finalizeFee) : null };
   }
   async function check(id) {
     const row = find(id);
@@ -82,8 +85,8 @@ export function createOrders(directory, {
         if (duplicate) { pair.lock(); return summary(duplicate); }
         if (q.expires <= Date.now() || rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
           throw new Refusal('Оновіть замовлення та перевірте попередній платіж.');
-        const { id, address, miner, model, endpoint, cap, fee, startBlock } = q;
-        commit([{ id, address, miner, model, endpoint, cap, fee, startBlock, phase: 'ordered', created: Date.now() }, ...rows]);
+        const { id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock } = q;
+        commit([{ id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock, phase: 'ordered', created: Date.now() }, ...rows]);
         drafts.delete(id);
         running.add(id);
         void (async () => {

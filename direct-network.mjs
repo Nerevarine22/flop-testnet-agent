@@ -44,12 +44,14 @@ export async function discoverMiner(input, listing) {
 export async function resolveTask(input, address, directory = minerDirectory, discover = discoverMiner) {
   if (!input.directoryId) return directInput(await discover(input), address);
   const row = await directory.select(input.directoryId, input.cap);
-  const task = await discover({ prompt: input.prompt, cap: input.cap, miner: row.miner, model: row.model, endpoint: row.endpoint }, row);
+  const task = await discover({ prompt: input.prompt, cap: input.cap, maxTokens: input.maxTokens, miner: row.miner, model: row.model, endpoint: row.endpoint }, row);
   return { ...directInput(task, address), directoryId: row.id, modelHash: row.modelHash };
 }
 
 export function directInput(input, address) {
   const { prompt, model, miner, cap } = input;
+  const maxTokens = input.maxTokens === undefined ? 128 : input.maxTokens;
+  if (![128, 512, 1024, 2048].includes(maxTokens)) throw new Refusal('Оберіть довжину відповіді зі списку.');
   if (!address) throw new Refusal('Спочатку підключіть гаманець у майстрі.');
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000)
     throw new Refusal('Введіть завдання довжиною до 8000 символів.');
@@ -59,7 +61,7 @@ export function directInput(input, address) {
   } catch { throw new Refusal('Введіть публічну адресу незалежного майнера.'); }
   const endpoint = minerEndpoint(input.endpoint);
   if (!capRaw(cap)) throw new Refusal('Введіть додатну суму для цього сеансу.');
-  return { address, miner, model, endpoint, cap, prompt: prompt.trim() };
+  return { address, miner, model, endpoint, cap, prompt: prompt.trim(), maxTokens };
 }
 
 async function probe(endpoint) {
@@ -72,7 +74,7 @@ async function probe(endpoint) {
 
 function options(order, api, signer) {
   return { api, signer, miner: order.miner, model: order.model, endpoint: order.endpoint, prompt: order.prompt,
-    maxFlop: capRaw(order.cap), maxTokens: 128, maxDurationSeconds: sessionSeconds, via: 'force' };
+    maxFlop: capRaw(order.cap), maxTokens: order.maxTokens, maxDurationSeconds: sessionSeconds, via: 'force' };
 }
 
 // This hook is called by the SDK before it creates an intent or submits any extrinsic.

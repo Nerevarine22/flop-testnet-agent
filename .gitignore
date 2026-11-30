@@ -6,3 +6,4 @@ data/
 *.log
 *.key
 *keystore*.json
+flop-testnet-seed*.json

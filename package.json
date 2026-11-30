@@ -11,6 +11,7 @@
     "start": "node server.mjs",
     "test": "node --test",
     "flop": "flop",
+    "faucet": "node faucet.mjs",
     "verify": "node verify.mjs",
     "register": "node register.mjs",
     "doctor": "node doctor.mjs",

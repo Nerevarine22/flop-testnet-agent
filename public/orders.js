@@ -115,7 +115,7 @@ function review(data, finalize = false) {
     ['Комісія відкриття (оцінка)', data.fee + ' FLOP'], ['Допустима оцінка до підпису', data.openingFeeLimit + ' FLOP']);
   facts(el('terms'), pairs);
   el('consent').textContent = finalize ? 'Після періоду оскарження мережа дозволяє окрему транзакцію для завершення розрахунку за цей канал.' :
-    'Ви дозволяєте один запит до 128 токенів відповіді. Гаманець резервує суму на час роботи майнера. Розрахунок може використати її повністю. За потреби SDK підпише також закриття або повернення коштів із додатковою комісією мережі. Залиште локальний сервер увімкненим.';
+    'Ви дозволяєте один запит до ' + (data.maxTokens ?? 128) + ' токенів відповіді. Гаманець резервує суму на час роботи майнера. Розрахунок може використати її повністю. За потреби SDK підпише також закриття або повернення коштів із додатковою комісією мережі. Залиште локальний сервер увімкненим.';
   el('fileField').hidden = setup.signer !== 'external';
   el('keyfile').required = setup.signer === 'external';
   el('passField').hidden = setup.signer === 'legacy';
@@ -129,6 +129,28 @@ function dismiss() {
   el('approve').hidden = true;
   draw();
 }
+function explorerLink(label, path, id) {
+  const link = node('a', label + ' ↗');
+  link.href = 'https://testnet.flopscan.io/' + path + '/' + encodeURIComponent(id);
+  link.target = '_blank'; link.rel = 'noreferrer'; link.className = 'quiet';
+  return link;
+}
+function addNextStep(article, r) {
+  const paid = r.phase === 'paid' && r.evidence?.payerMatches === true;
+  if (!paid && r.reply === undefined) return;
+  article.append(node('h4', 'Що далі'));
+  if (paid) {
+    const next = node('a', 'Перевірити баланс і продовжити реєстрацію →');
+    next.href = '/#funding';
+    article.append(node('p', 'Оплату підтверджено. Звірте баланс у майстрі. Якщо коштів вистачає, перегляньте умови стейку. Якщо потрібне поповнення, кран перевірить історію видач і витрат цього гаманця.'), next);
+  } else if (terminal(r)) {
+    article.append(node('p', 'Канал закрито. Перевірте подію мережі та баланс перед наступним замовленням.'));
+  } else if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
+    article.append(node('p', 'Період оскарження завершився. Перегляньте комісію нижче й підтвердьте завершення розрахунку.'));
+  } else {
+    article.append(node('p', 'Відповідь збережено. Залиште сервер увімкненим. Сторінка перевіряє платіж автоматично. Ви також можете натиснути «Перевірити платіж».'));
+  }
+}
 function draw() {
   el('publicWalletHint').hidden = setup.signer !== 'external';
   el('connect').hidden = !!setup.address;
@@ -140,11 +162,6 @@ function draw() {
     const status = r.phase === 'opening' && r.networkState === 'Open' ? 'Канал відкрито · очікуємо відповідь майнера' :
       r.networkState === 'Settling' && !terminal(r) ? 'Триває розрахунок за каналом' : phases[r.phase];
     article.append(node('h3', status), node('small', new Date(r.created).toLocaleString('uk-UA') + ' · ' + r.id));
-    if (r.phase === 'paid' && r.evidence?.payerMatches === true) {
-      const next = node('a', 'Продовжити реєстрацію агента →');
-      next.href = '/#funding';
-      article.append(node('p', 'Мережа підтвердила витрату з вашого гаманця. Майстер перевірить баланс для стейку й покаже умови поповнення через кран.'), next);
-    }
     const pairs = [['Модель', r.model], ['Сума сеансу', r.cap + ' FLOP']];
     if (r.channelId) pairs.push(['Канал', r.channelId]);
     if (r.challengeEnd) pairs.push(['Кінець періоду оскарження', 'блок ' + r.challengeEnd]);
@@ -154,8 +171,29 @@ function draw() {
     if (r.terminal) pairs.push(['Подія мережі', r.terminal]);
     if (r.failedTx) pairs.push(['Відхилена транзакція', r.failedTx], ['Фіналізований блок', r.block]);
     const list = document.createElement('dl'); facts(list, pairs); article.append(list);
-    if (r.reply !== undefined) article.append(node('h4', 'Відповідь моделі'), node('p', r.reply));
+    if (r.miner) article.append(explorerLink('Гаманець майнера у FLOPScan', 'account', r.miner));
+    if (r.evidence?.txHash && r.evidence?.blockHash) {
+      const links = node('p', '');
+      links.append(explorerLink('Транзакція розрахунку', 'transactions', r.evidence.txHash), ' · ',
+        explorerLink('Фіналізований блок', 'blocks', r.evidence.blockHash));
+      article.append(links);
+    }
+    if (r.reply !== undefined) {
+      article.append(node('h4', 'Відповідь моделі'), node('p', r.reply.trim()));
+      if (r.receiptRoot) article.append(node('p', 'SDK перевірив підпис квитанції та хеш отриманої відповіді. Текст збережено локально. FLOPScan показує публічний розрахунок за канал.'));
+      if (r.finishReason === 'length') article.append(node('p', 'Модель зупинилася через ліміт довжини' +
+        (r.completionTokens ? ' (' + r.completionTokens + ' токенів)' : '') + '. Показано весь отриманий текст. Для довшої відповіді можна окремо замовити новий сеанс із більшим лімітом.'));
+      const download = node('button', 'Зберегти відповідь (.txt)');
+      download.className = 'back'; download.type = 'button';
+      download.onclick = () => {
+        const url = URL.createObjectURL(new Blob([r.reply], { type: 'text/plain;charset=utf-8' }));
+        const link = node('a', ''); link.href = url; link.download = 'flop-' + r.id + '.txt'; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      };
+      article.append(download);
+    }
     if (r.message) article.append(node('p', r.message));
+    addNextStep(article, r);
     if (!terminal(r) && r.channelId) {
       const check = node('button', 'Перевірити платіж');
       check.className = 'back'; check.onclick = () => run(async () => { await refresh(r.id); el('notice').textContent = 'Стан замовлення оновлено.'; });
@@ -186,6 +224,7 @@ el('compose').onsubmit = e => {
     if (!choice) { el('minerChoice').focus(); throw Error('Спершу оберіть майнера зі списку або ручне введення.'); }
     const fields = choice === 'manual' ? ['prompt','miner','endpoint','model','cap'] : ['prompt','cap'];
     const data = Object.fromEntries(fields.map(k => [k, el(k).value.trim()]));
+    data.maxTokens = Number(el('maxTokens').value);
     data.cap = data.cap.replace(',', '.');
     if (choice !== 'manual') data.directoryId = choice;
     const quote = await action('quote', data);
