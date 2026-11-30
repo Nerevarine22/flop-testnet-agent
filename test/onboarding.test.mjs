@@ -84,7 +84,7 @@ test('channel evidence distinguishes pooled payer, voucher source and canonical 
     ledger: { instruments: async () => ({ isSome: true, unwrap: () => ({ source: { isAgent: agentSource }, genesis: field(genesis) }) }) }
   } };
   const api = { registry: { createType: (_, v) => v }, at: async () => view, rpc: { chain: {
-    getHeader: async () => ({ number: { gt: () => false } }), getBlockHash: async () => field(canonical),
+    getHeader: async () => ({ number: { toNumber: () => 42 } }), getBlockHash: async () => field(canonical),
     getFinalizedHead: async () => hash, getBlock: async () => ({ block: { extrinsics: [null, { method: { section: 'computeChannel' }, hash: field('tx') }] } })
   } } };
   const check = address => verifyPayment(address, channel, hash + ':1', async () => api);

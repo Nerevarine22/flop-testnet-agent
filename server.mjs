@@ -7,10 +7,12 @@ import { balance, chain, formatRaw, profile, verifyPayment } from './chain.mjs';
 import { profilesAt } from './registration.mjs';
 import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mjs';
 import { identity } from './identity.mjs';
+import { createOrders } from './direct-orders.mjs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 let { address, did } = selectedWallet();
 const wizard = createWizard();
+const orders = createOrders('data');
 const savedBroker = existsSync('data/broker.json') ? JSON.parse(readFileSync('data/broker.json', 'utf8')) : null;
 const key = savedBroker ? savedBroker.key : process.env.FLOP_API_KEY;
 const origin = savedBroker ? savedBroker.origin : process.env.FLOP_KEY_ORIGIN || '';
@@ -68,6 +70,10 @@ async function status() {
 }
 
 async function action(path, data) {
+  if (path === '/api/orders/quote') return orders.quote(data);
+  if (path === '/api/orders/submit') return orders.submit(data);
+  if (path === '/api/orders/check') return orders.check(data.id);
+  if (path === '/api/orders/finalize') return orders.finish(data);
   if (path.startsWith('/api/setup/')) {
     const result = await wizard(path.slice('/api/setup/'.length), data);
     if (path === '/api/setup/wallet') ({ address, did } = selectedWallet());
@@ -120,6 +126,9 @@ async function action(path, data) {
 }
 
 const files = { '/': ['welcome.html','text/html'], '/workspace': ['index.html','text/html'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+files['/orders'] = ['orders.html', 'text/html'];
+files['/orders.js'] = ['orders.js', 'text/javascript'];
+const orderActions = ['/api/orders/quote','/api/orders/submit','/api/orders/check','/api/orders/finalize'];
 const server = http.createServer(async (req, res) => {
   function json(code, value) {
     res.writeHead(code, { 'Content-Type': 'application/json' });
@@ -137,8 +146,9 @@ const server = http.createServer(async (req, res) => {
       return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
     }
     if (req.method === 'GET' && req.url === '/api/setup') return json(200, { ...wizardState(), csrf });
+    if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
-    if (req.method !== 'POST' || !['/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
       return json(403, { error: 'Invalid local request' });
     req.setEncoding('utf8');

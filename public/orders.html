@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Замовлення моделі · FLOP Testnet</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
+  <script src="/orders.js" defer></script>
+</head>
+<body>
+<header class="topbar"><nav class="wrap"><a class="brand" href="/"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/">До мого гаманця →</a></nav></header>
+<main class="onboard">
+  <h1>Замовлення моделі</h1>
+  <p class="lead">Опишіть завдання. Майнер виконає його, а ви зможете перевірити відповідь і платіж із підключеного гаманця.</p>
+  <p id="notice" role="status">Завантажуємо гаманець і замовлення…</p>
+  <section class="guide panel" id="connect" hidden><h2>Підключіть гаманець</h2><p>Ця адреса буде платником у Testnet. Якщо у вас уже є гаманець, виберіть його в майстрі.</p><a href="/">Відкрити майстер →</a></section>
+  <form class="guide panel" id="compose" hidden>
+    <h2>Нове завдання</h2>
+    <label for="prompt">Що має зробити модель?</label>
+    <textarea id="prompt" required maxlength="8000" placeholder="Наприклад, підсумуй ці нотатки й виділи три наступні кроки…"></textarea>
+    <fieldset><legend>Хто виконає завдання</legend>
+      <p>Вставте посилання від оператора майнера Testnet. За його підписаною пропозицією застосунок спробує знайти гаманець майнера й модель.</p>
+      <label for="endpoint">HTTPS-адреса служби майнера</label><input id="endpoint" type="url" placeholder="https://…" required spellcheck="false">
+      <details><summary>Ввести дані майнера вручну</summary>
+      <label for="miner">Адреса гаманця майнера (SS58)</label><input id="miner" spellcheck="false">
+      <label for="model">Назва моделі у майнера</label><input id="model" placeholder="Наприклад, qwen/qwen3-8b" spellcheck="false"></details>
+    </fieldset>
+    <label for="cap">Сума одного сеансу, FLOP</label><input id="cap" inputmode="decimal" placeholder="0.01" required>
+    <small>За виконану роботу може бути списана вся ця сума. Комісії мережі сплачуються окремо.</small>
+    <button class="primary">Перевірити умови</button>
+  </form>
+  <form class="guide panel" id="approve" hidden>
+    <h2 id="approvalTitle">Підтвердіть замовлення</h2>
+    <dl id="terms"></dl>
+    <p id="consent"></p>
+    <label id="fileField" hidden>Зашифрований JSON-файл цього гаманця<input id="keyfile" type="file" accept=".json,application/json"></label>
+    <label id="passField">Пароль гаманця<input id="password" type="password" autocomplete="off"></label>
+    <small>Підпис виконується на цьому комп’ютері. Пароль і файл із форми не зберігаються.</small>
+    <button class="primary" id="send">Підписати й замовити</button><button type="button" class="back" id="cancel">Назад</button>
+  </form>
+  <section class="guide panel" id="history" hidden><h2>Мої замовлення</h2><div id="entries"></div></section>
+</main>
+</body></html>

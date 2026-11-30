@@ -26,7 +26,7 @@
       <label for="did">DID, якщо є</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… або did:key:…">
       <button class="primary">Підключити</button><button class="back" type="button">Назад</button></form>
     <section id="owner" hidden><h2>Перевірте профіль гаманця</h2><p>Пошукаємо агента в підтверджених записах мережі та перевіримо баланс.</p>
-      <small>Адреса для Testnet</small><code id="ownerAddress"></code><details id="didInfo" hidden><summary>Показати DID гаманця</summary><code id="walletDid"></code></details>
+      <small>Адреса для Testnet</small><code id="ownerAddress"></code><a class="quiet" href="/orders">Замовити роботу моделі →</a><details id="didInfo" hidden><summary>Показати DID гаманця</summary><code id="walletDid"></code></details>
       <div id="backup" hidden><p>Збережіть зашифровану копію гаманця. Вона разом із паролем дає змогу відновити доступ.</p><button id="download" class="back">Завантажити резервну копію</button></div>
       <button id="inspect" class="primary">Перевірити профіль і баланс</button></section>
     <section id="funding" hidden><h2>Поповніть гаманець Testnet</h2>
@@ -35,8 +35,8 @@
       <button type="button" class="back" id="copyAddress">Скопіювати адресу</button>
       <ol class="funding-steps">
         <li><strong>Отримайте стартовий 1 FLOP.</strong> Відкрийте <a class="faucet-link" href="https://faucet.flop.network/" target="_blank" rel="noreferrer">кран Testnet ↗</a>, підключіть гаманець з адресою вище й натисніть <b>Request FLOP</b>. Якщо вже отримали перший токен, переходьте до наступного кроку.</li>
-        <li><strong>Оплатіть роботу моделі з цього гаманця.</strong> Дайте моделі корисне завдання, наприклад підсумувати ваші нотатки, і оплатіть його виконання незалежному майнеру. Витрачати весь 1 FLOP за один запит не вимагається. <a href="https://github.com/Nerevarine22/flop-testnet-agent#wallet-direct-inference-with-an-existing-keystore" target="_blank" rel="noreferrer">Як оплатити зі свого гаманця ↗</a></li>
-        <li><strong>Перевірте оплату в мережі.</strong> Після відповіді моделі дочекайтеся завершення оплаченого обчислювального каналу. У <a href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">FLOPScan ↗</a> перевірте, що платіж фіналізовано, а платник — ваш гаманець. Якщо платив брокер, його витрата не підтверджує витрату вашого гаманця.</li>
+        <li><strong>Оплатіть роботу моделі з цього гаманця.</strong> <a href="/orders">Відкрийте замовлення моделі →</a> Введіть своє завдання, перевірте суму й підтвердьте оплату майнеру. Для одного запиту можна використати частину стартового 1 FLOP.</li>
+        <li><strong>Перевірте оплату в мережі.</strong> У розділі «Мої замовлення» дочекайтеся статусу «Платіж підтверджено». Там з’являться адреса платника, сума для майнера й транзакція у фіналізованому блоці.</li>
         <li><strong>Перевірте, чи доступні наступні 10 FLOP.</strong> Коли платіж підтверджено й від попередньої видачі минуло 24 години, поверніться до крана з тим самим гаманцем. Видача залежить від <a href="https://faucet.flop.network/limits" target="_blank" rel="noreferrer">поточних лімітів</a>. Після поповнення перевірте надходження нижче.</li>
       </ol>
       <button id="refreshFunding" class="primary">Перевірити надходження</button>
@@ -55,7 +55,7 @@
     <section id="result" hidden><h2 id="resultTitle"></h2><p id="explanation"></p><dl id="outcome"></dl>
       <div id="tracking" hidden><button id="check" class="primary">Перевірити підтвердження</button>
       <details><summary>Маю хеш блока з FLOPScan</summary><label for="block">Хеш фіналізованого блока</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Перевірити цей блок</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Відкрити FLOPScan ↗</a></div>
-      <a class="quiet" href="/workspace">Перейти до робочої панелі →</a></section>
+      <a class="quiet" href="/orders">Замовити роботу моделі →</a> · <a class="quiet" href="/workspace">Робоча панель</a></section>
     <p id="notice" role="status">Відкриваємо локальні налаштування…</p><button id="resume" class="back" hidden>Відновити стан</button>
   </section>
 </main></body></html>

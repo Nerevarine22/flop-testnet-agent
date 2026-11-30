@@ -1,0 +1,145 @@
+const el = id => document.getElementById(id);
+const phases = {
+  ordered: 'Замовлення прийнято локально', opening: 'Відкриваємо канал оплати', answered: 'Відповідь отримано · очікуємо розрахунку',
+  checking: 'Перевіряємо розрахунок у мережі', unknown: 'Результат потребує перевірки',
+  failed: 'Зупинено до надсилання в мережу', rejected: 'Мережа відхилила відкриття каналу', paid: 'Платіж підтверджено', closed: 'Канал закрито без підтвердженої оплати роботи'
+};
+const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
+let setup, approval, orders = [], busy = false;
+function node(tag, text) {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  return n;
+}
+function facts(list, pairs) {
+  list.replaceChildren(...pairs.flatMap(([key, value]) => [node('dt', key), node('dd', value)]));
+}
+async function get(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw Error('Не вдалося завантажити локальний стан.');
+  return r.json();
+}
+async function action(type, body) {
+  const r = await fetch('/api/orders/' + type, { method: 'POST', headers: {
+    'Content-Type': 'application/json', 'x-csrf-token': setup.csrf }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || 'Не вдалося завершити перевірку.');
+  return data;
+}
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('main button').forEach(b => b.disabled = true);
+  try { await fn(); } catch (e) {
+    el('notice').textContent = e instanceof TypeError ? 'Втрачено зв’язок із локальним застосунком. Оновіть сторінку, щоб перевірити замовлення.' : e.message;
+  } finally { busy = false; document.querySelectorAll('main button').forEach(b => b.disabled = false); }
+}
+function review(data, finalize = false) {
+  approval = { data, finalize };
+  el('compose').hidden = true;
+  el('approve').hidden = false;
+  el('approvalTitle').textContent = finalize ? 'Завершіть розрахунок' : 'Підтвердіть замовлення';
+  const pairs = [['Ваш гаманець', data.address], ['Майнер', data.miner], ['Модель', data.model]];
+  if (finalize) pairs.push(['Канал', data.channelId], ['Комісія завершення (оцінка)', data.finalizeFeeFLOP + ' FLOP']);
+  else pairs.push(['Служба майнера', data.endpoint], ['Завдання', data.prompt], ['Сума сеансу', data.cap + ' FLOP'],
+    ['Комісія відкриття (оцінка)', data.fee + ' FLOP'], ['Допустима оцінка до підпису', data.openingFeeLimit + ' FLOP']);
+  facts(el('terms'), pairs);
+  el('consent').textContent = finalize ? 'Після періоду оскарження мережа дозволяє окрему транзакцію для завершення розрахунку за цей канал.' :
+    'Ви дозволяєте один запит до 128 токенів відповіді. Гаманець резервує суму на час роботи майнера. Розрахунок може використати її повністю. За потреби SDK підпише також закриття або повернення коштів із додатковою комісією мережі. Залиште локальний сервер увімкненим.';
+  el('fileField').hidden = setup.signer !== 'external';
+  el('keyfile').required = setup.signer === 'external';
+  el('passField').hidden = setup.signer === 'legacy';
+  el('password').required = setup.signer !== 'legacy';
+  el('send').textContent = finalize ? 'Підписати завершення' : 'Підписати й замовити';
+  el('approve').scrollIntoView({ block: 'start' });
+}
+function dismiss() {
+  approval = null;
+  el('approve').reset();
+  el('approve').hidden = true;
+  draw();
+}
+function draw() {
+  el('connect').hidden = !!setup.address;
+  el('compose').hidden = !setup.address || !!approval || orders.some(r => !terminal(r) || r.running);
+  el('history').hidden = !orders.length;
+  el('entries').replaceChildren(...orders.map(r => {
+    const article = document.createElement('article');
+    const status = r.phase === 'opening' && r.networkState === 'Open' ? 'Канал відкрито · очікуємо відповідь майнера' :
+      r.networkState === 'Settling' && !terminal(r) ? 'Триває розрахунок за каналом' : phases[r.phase];
+    article.append(node('h3', status), node('small', new Date(r.created).toLocaleString('uk-UA') + ' · ' + r.id));
+    const pairs = [['Модель', r.model], ['Сума сеансу', r.cap + ' FLOP']];
+    if (r.channelId) pairs.push(['Канал', r.channelId]);
+    if (r.challengeEnd) pairs.push(['Кінець періоду оскарження', 'блок ' + r.challengeEnd]);
+    if (r.evidence) pairs.push(['Платник', r.evidence.payer], ['Майнер', r.evidence.miner],
+      ['Зараховано майнеру', r.evidence.minerPaid + ' FLOP'], ['Транзакція', r.evidence.txHash], ['Фіналізований блок', r.evidence.blockHash],
+      ['Ваучер агента', r.evidence.voucherUnits ? r.evidence.voucherUnits + ' од.' : 'У цьому платежі не підтверджено']);
+    if (r.terminal) pairs.push(['Подія мережі', r.terminal]);
+    if (r.failedTx) pairs.push(['Відхилена транзакція', r.failedTx], ['Фіналізований блок', r.block]);
+    const list = document.createElement('dl'); facts(list, pairs); article.append(list);
+    if (r.reply !== undefined) article.append(node('h4', 'Відповідь моделі'), node('p', r.reply));
+    if (r.message) article.append(node('p', r.message));
+    if (!terminal(r) && r.channelId) {
+      const check = node('button', 'Перевірити платіж');
+      check.className = 'back'; check.onclick = () => run(async () => { await refresh(r.id); el('notice').textContent = 'Стан замовлення оновлено.'; });
+      article.append(check);
+      if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
+        const finish = node('button', 'Переглянути умови завершення'); finish.className = 'primary';
+        finish.onclick = () => review(r, true); article.append(finish);
+      }
+    }
+    return article;
+  }));
+}
+async function refresh(id) {
+  orders = (await get('/api/orders')).orders;
+  draw();
+  const active = id || orders.find(r => !terminal(r) && r.channelId)?.id;
+  if (active) {
+    const row = await action('check', { id: active });
+    orders = orders.map(r => r.id === row.id ? row : r);
+    draw();
+  }
+}
+el('compose').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    el('notice').textContent = 'Перевіряємо майнера, баланс і комісію в Testnet…';
+    const data = Object.fromEntries(['prompt','miner','endpoint','model','cap'].map(k => [k, el(k).value.trim()]));
+    const quote = await action('quote', data);
+    review(quote); el('notice').textContent = 'Умови дійсні дві хвилини.';
+  });
+};
+el('cancel').onclick = () => { dismiss(); el('notice').textContent = ''; };
+el('endpoint').addEventListener('change', () => {
+  if (!el('miner').closest('details').open) { el('miner').value = ''; el('model').value = ''; }
+});
+el('approve').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    const { data, finalize } = approval;
+    const file = el('keyfile').files[0];
+    let keyfile;
+    if (file) {
+      if (file.size > 45000) throw Error('Файл гаманця завеликий.');
+      try { keyfile = JSON.parse(await file.text()); } catch { throw Error('Файл має містити зашифрований гаманець у форматі JSON.'); }
+    }
+    const password = el('password').value;
+    el('password').value = '';
+    el('notice').textContent = 'Опрацьовуємо підтвердження…';
+    await action(finalize ? 'finalize' : 'submit', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
+    dismiss();
+    el('notice').textContent = 'Замовлення збережено. Сторінку можна відкрити знову.';
+    await refresh();
+  });
+};
+async function load() {
+  setup = await get('/api/setup');
+  await refresh();
+  if (orders[0]) for (const k of ['miner','endpoint','model']) el(k).value = orders[0][k];
+  el('notice').textContent = '';
+}
+run(load);
+setInterval(() => {
+  if (!document.hidden && !busy && !approval && setup && orders.some(r => !terminal(r))) run(() => refresh());
+}, 10000);

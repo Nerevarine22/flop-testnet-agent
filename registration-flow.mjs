@@ -50,7 +50,7 @@ export async function broadcast(api, {address, name, tx}, pair) {
 export async function checkBlock(api, record, hash) {
   const header = await api.rpc.chain.getHeader(hash);
   const head = await api.rpc.chain.getHeader(await api.rpc.chain.getFinalizedHead());
-  if (header.number.gt(head.number) || !(await api.rpc.chain.getBlockHash(header.number)).eq(hash))
+  if (header.number.toNumber() > head.number.toNumber() || !(await api.rpc.chain.getBlockHash(header.number)).eq(hash))
     throw new Refusal('Block is not canonical and finalized.');
   const block = await api.rpc.chain.getBlock(hash);
   const index = block.block.extrinsics.findIndex(tx => tx.hash.toHex() === record.hash);

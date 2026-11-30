@@ -30,4 +30,9 @@
 .funding-steps strong { display: block; }
 #notice:not(:empty) { padding: 10px; background: #f0f3fc; border-radius: 6px; }
 #notice:empty, .guide [hidden] { display: none; }
+.onboard > .guide + .guide { margin-top: 18px; }
+.guide fieldset { min-width: 0; margin: 20px 0; padding: 14px 16px 18px; border: 1px solid var(--line); border-radius: 8px; }
+.guide legend { padding: 0 6px; font-weight: 650; }
+#entries article + article { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+#entries article p, #terms dd { white-space: pre-wrap; }
 @media (max-width: 480px) { .onboard { margin-top: 28px; } .steps { gap: 5px; } .steps li { font-size: 11px; } .guide dl { grid-template-columns: 1fr; gap: 2px; } .guide dd { margin-bottom: 7px; } }
