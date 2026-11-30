@@ -35,4 +35,7 @@
 .guide legend { padding: 0 6px; font-weight: 650; }
 #entries article + article { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
 #entries article p, #terms dd { white-space: pre-wrap; }
+@media (max-width: 560px) {
+  .onboard .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 480px) { .onboard { margin-top: 28px; } .steps { gap: 5px; } .steps li { font-size: 11px; } .guide dl { grid-template-columns: 1fr; gap: 2px; } .guide dd { margin-bottom: 7px; } }

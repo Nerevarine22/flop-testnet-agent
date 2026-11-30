@@ -9,12 +9,12 @@
 <body>
 <header class="topbar"><nav class="wrap"><a class="brand" href="/" aria-label="FLOP"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/workspace">Робоча панель ↗</a></nav></header>
 <main class="onboard">
-  <h1>Реєстрація агента</h1><p class="lead">Підключіть гаманець, щоб знайти свого агента або створити профіль у тестовій мережі FLOP.</p>
-  <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець</li><li>Профіль</li><li>Підтвердження</li><li>Результат</li></ol>
+  <h1>Реєстрація агента</h1><p class="lead">Створіть гаманець і DID або підключіть свої. Майстер перевірить баланс і підкаже наступний крок.</p>
+  <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець і DID</li><li>1 FLOP</li><li>Оплата моделі</li><li>10 FLOP</li><li>Стейк</li><li>Результат</li></ol>
   <section class="panel guide" aria-live="polite">
     <section id="choose" hidden><h2>З якого гаманця почнемо?</h2><p>Гаманець буде власником профілю агента.</p>
       <button class="choice" id="existing">Підключити мій гаманець<span>Ввести публічну адресу або DID зареєстрованого агента.</span></button>
-      <button class="choice" id="fresh">Створити новий гаманець<span>Створити окремий гаманець для Testnet на цьому комп’ютері.</span></button>
+      <button class="choice" id="fresh">Створити новий гаманець<span>Створити на цьому комп’ютері гаманець Testnet і пов’язаний із ним DID.</span></button>
       <a class="quiet" href="/orders">Переглянути майнерів Testnet →</a> · <a class="quiet" href="/workspace">Робоча панель</a>
     </section>
     <form id="newWallet" hidden><h2>Захистіть новий гаманець</h2><p>Пароль шифрує файл гаманця на цьому комп’ютері. Збережіть його: відновити пароль через сайт неможливо.</p>
@@ -29,17 +29,15 @@
       <small>Адреса для Testnet</small><code id="ownerAddress"></code><a class="quiet" href="/orders">Замовити роботу моделі →</a><details id="didInfo" hidden><summary>Показати DID гаманця</summary><code id="walletDid"></code></details>
       <div id="backup" hidden><p>Збережіть зашифровану копію гаманця. Вона разом із паролем дає змогу відновити доступ.</p><button id="download" class="back">Завантажити резервну копію</button></div>
       <button id="inspect" class="primary">Перевірити профіль і баланс</button></section>
-    <section id="funding" hidden><h2>Баланс для реєстрації профілю</h2>
-      <p id="fundingSummary"></p><p id="fundingTarget"></p>
-      <p>Для оплати завдання моделі реєстрація профілю необов’язкова. <a href="/orders">Вибрати майнера й перевірити вартість →</a></p>
+    <section id="funding" hidden>
+      <h2 id="fundingTitle"></h2><p id="fundingSummary"></p><p id="fundingInstruction"></p>
+      <a id="fundingAction" class="quiet"></a>
+      <p id="paymentProof" hidden></p>
+      <details id="externalSpend" hidden><summary>Я вже оплачував завдання поза застосунком</summary>
+        <p>Якщо цей гаманець уже оплатив роботу незалежного майнера, перевірте можливість поповнення в <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">офіційному крані</a>.</p></details>
+      <p id="fundingTarget"></p>
       <small>Адреса вашого гаманця</small><code id="fundingAddress"></code>
       <button type="button" class="back" id="copyAddress">Скопіювати адресу</button>
-      <details id="faucetSteps"><summary>Як поповнити гаманець через кран Testnet</summary><ol class="funding-steps">
-        <li><strong>Отримайте стартовий 1 FLOP.</strong> Відкрийте <a class="faucet-link" href="https://faucet.flop.network/" target="_blank" rel="noreferrer">кран Testnet ↗</a>, підключіть гаманець з адресою вище й натисніть <b>Request FLOP</b>. Якщо вже отримали перший токен, переходьте до наступного кроку.</li>
-        <li><strong>Оплатіть роботу моделі з цього гаманця.</strong> <a href="/orders">Відкрийте замовлення моделі →</a> Введіть своє завдання, перевірте суму й підтвердьте оплату майнеру. Для одного запиту можна використати частину стартового 1 FLOP.</li>
-        <li><strong>Перевірте оплату в мережі.</strong> У розділі «Мої замовлення» дочекайтеся статусу «Платіж підтверджено». Там з’являться адреса платника, сума для майнера й транзакція у фіналізованому блоці.</li>
-        <li><strong>Перевірте, чи доступні наступні 10 FLOP.</strong> Коли платіж підтверджено й від попередньої видачі минуло 24 години, поверніться до крана з тим самим гаманцем. Видача залежить від <a href="https://faucet.flop.network/limits" target="_blank" rel="noreferrer">поточних лімітів</a>. Після поповнення перевірте надходження нижче.</li>
-      </ol></details>
       <button id="refreshFunding" class="primary">Перевірити надходження</button>
     </section>
     <form id="profile" hidden><h2>Як назвати агента?</h2><p>У цього гаманця ще немає зареєстрованого профілю. Ім’я буде публічним.</p><p id="funds"></p>

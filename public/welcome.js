@@ -45,7 +45,7 @@ async function run(message, fn) {
   }
 }
 function terminal(record) {
-  show('result', 3);
+  show('result', 5);
   const ok = record.outcome === 'registered', failed = record.outcome === 'failed';
   el('resultTitle').textContent = ok ? 'Реєстрацію підтверджено' : failed ? 'Мережа відхилила транзакцію' : 'Очікуємо підтвердження мережі';
   el('explanation').textContent = ok ? 'Профіль агента підтверджено у фіналізованому блоці.' : failed ?
@@ -67,21 +67,14 @@ async function load() {
     el('fresh').hidden = Boolean(state.did);
     return;
   }
-  show('owner', 1);
+  show('owner', 0);
   el('ownerAddress').textContent = state.address;
   el('backup').hidden = !state.wizardKey;
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
+  if (location.hash === '#funding') await inspect();
 }
-function funding(available, target, includesFee) {
-  show('funding', 1);
-  el('fundingAddress').textContent = state.address;
-  el('fundingSummary').textContent = 'На вашому гаманці доступно ' + available + ' FLOP.';
-  el('faucetSteps').open = available === '0';
-  el('fundingTarget').textContent = includesFee
-    ? 'Для реєстрації з цим іменем потрібно приблизно ' + target + ' FLOP разом зі стейком, комісією та мінімальним залишком.'
-    : target ? 'Для реєстрації профілю потрібно ' + target + ' FLOP на стейк і мінімальний залишок, а також кошти на комісію.'
-      : 'Мережа резервує 10 FLOP. Додатково потрібні кошти на комісію та мінімальний залишок.';
+function registrationGap(available, target, includesFee) {
   if (!target) return '';
   const raw = amount => {
     const [whole, fraction = ''] = amount.split('.');
@@ -94,20 +87,61 @@ function funding(available, target, includesFee) {
   return includesFee ? 'За оцінкою комісії, для реєстрації бракує ' + amount + ' FLOP.' :
     'Для реєстрації бракує ' + amount + ' FLOP плюс комісія мережі.';
 }
+async function funding(available, target, includesFee) {
+  let orders;
+  try {
+    const response = await fetch('/api/orders');
+    if (response.ok) orders = (await response.json()).orders.filter(r => r.address === state.address);
+  } catch { /* An unavailable journal must not prompt a repeat purchase. */ }
+  const paid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.txHash && Number(r.evidence.minerPaid) > 0);
+  const pending = orders?.some(r => !['paid','failed','rejected','closed'].includes(r.phase));
+  const faucet = 'https://faucet.flop.network/';
+  let step, title, instruction, label, href;
+  if (paid) {
+    step = 3; title = 'Оплату підтверджено. Наступний крок — 10 FLOP';
+    instruction = 'Коли мине 24 години від попередньої видачі, відкрийте кран із цим самим гаманцем і запросіть 10 FLOP. Кран перевірить історію витрат і доступні ліміти. Після видачі перевірте надходження тут.';
+    label = 'Перейти до крана за 10 FLOP ↗'; href = faucet;
+  } else if (!orders || pending) {
+    step = 2; title = 'Перевірте оплату завдання';
+    instruction = pending ? 'У вас уже є замовлення. Відкрийте його і перевірте платіж. Після фіналізації поверніться до майстра.' :
+      'Не вдалося прочитати історію оплат. Перевірте попереднє замовлення перед новою оплатою.';
+    label = 'Відкрити мої замовлення →'; href = '/orders#history';
+  } else if (available === '0') {
+    step = 1; title = 'Отримайте стартовий 1 FLOP';
+    instruction = 'Для першої видачі відкрийте кран Testnet, підключіть цей гаманець і натисніть Request FLOP. Потім поверніться сюди й перевірте надходження.';
+    label = 'Відкрити кран Testnet ↗'; href = faucet;
+  } else {
+    step = 2; title = 'Оплатіть завдання моделі';
+    instruction = 'Виберіть незалежного майнера й дайте моделі корисне завдання. Можна витратити частину стартового 1 FLOP. Перед підписом перевірте суму сеансу й залиште кошти на комісії.';
+    label = 'Вибрати майнера й дати завдання →'; href = '/orders';
+  }
+  el('fundingTitle').textContent = title;
+  show('funding', step);
+  el('fundingAddress').textContent = state.address;
+  el('fundingSummary').textContent = 'Доступний баланс гаманця — ' + available + ' FLOP.';
+  el('fundingInstruction').textContent = instruction;
+  const link = el('fundingAction');
+  link.textContent = label; link.href = href; link.target = href === faucet ? '_blank' : '_self'; link.rel = 'noreferrer';
+  el('paymentProof').hidden = !paid;
+  el('paymentProof').textContent = paid ? 'Майнеру зараховано ' + paid.evidence.minerPaid + ' FLOP. Транзакція ' + paid.evidence.txHash : '';
+  el('externalSpend').hidden = !!paid;
+  el('fundingTarget').textContent = 'Для стейку згодом знадобляться 10 FLOP, мінімальний залишок і комісія. ' + registrationGap(available, target, includesFee);
+  el('refreshFunding').textContent = step === 2 ? 'Оновити стан' : 'Перевірити надходження';
+}
 async function inspect() {
   const data = await action('inspect');
   if (data.profiles.length) {
-    show('result', 3);
+    show('result', 5);
     el('resultTitle').textContent = 'Знайдено зареєстрований профіль';
     el('explanation').textContent = 'Цей гаманець уже має агента в Testnet. Можна перейти до робочої панелі.';
     rows('outcome', [['Гаманець', state.address], ...data.profiles.flatMap(p => [['Ім’я', p.name], ['DID агента', p.did], ['Статус у мережі', p.status]])]);
     el('tracking').hidden = true;
   } else if (data.needsTopUp || (data.needsTopUp === undefined && data.free === '0')) {
-    el('notice').textContent = funding(data.available ?? data.free, data.minimum, false);
+    await funding(data.available ?? data.free, data.minimum, false);
   } else if (data.needsTopUp === undefined) {
     throw Error('Баланс оновлено. Щоб розрахувати комісію в оновленому майстрі, перезапустіть локальний сервер (Ctrl+C, потім npm start) і оновіть сторінку.');
   } else {
-    show('profile', 1);
+    show('profile', 4);
     el('funds').textContent = 'Баланс гаманця: ' + data.free + ' тестових FLOP.';
   }
 }
@@ -141,10 +175,10 @@ el('inspect').onclick = el('recheck').onclick = () => run('Перевіряєм�
 async function reviewName() {
   preview = await action('preview', { name: el('agentName').value.trim() });
   if (!preview.funded) {
-    el('notice').textContent = funding(preview.available, preview.required, true);
+    await funding(preview.available, preview.required, true);
     return;
   }
-  show('review', 2);
+  show('review', 4);
   rows('terms', [['Ім’я', preview.name], ['Гаманець', preview.address], ['Баланс', preview.freeFlop + ' FLOP'],
     ['Буде зарезервовано', preview.stakeFlop + ' FLOP'], ['Орієнтовна комісія', preview.estimatedFeeFlop + ' FLOP'],
     ['Потрібно доступних коштів', preview.required + ' FLOP']]);
@@ -166,7 +200,7 @@ el('refreshFunding').onclick = () => run('Читаємо підтверджен�
   await inspect();
   if (!el('profile').hidden && el('agentName').value.trim()) await reviewName();
 });
-el('change').onclick = () => { preview = null; show('profile', 1); };
+el('change').onclick = () => { preview = null; show('profile', 4); };
 el('sign').onsubmit = e => { e.preventDefault(); run('Підписуємо та надсилаємо один раз…', async () => {
   const file = el('keyfile').files[0];
   let keyfile;

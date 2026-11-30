@@ -102,6 +102,11 @@ function draw() {
     const status = r.phase === 'opening' && r.networkState === 'Open' ? 'Канал відкрито · очікуємо відповідь майнера' :
       r.networkState === 'Settling' && !terminal(r) ? 'Триває розрахунок за каналом' : phases[r.phase];
     article.append(node('h3', status), node('small', new Date(r.created).toLocaleString('uk-UA') + ' · ' + r.id));
+    if (r.phase === 'paid' && r.evidence?.payerMatches === true) {
+      const next = node('a', 'Продовжити реєстрацію агента →');
+      next.href = '/#funding';
+      article.append(node('p', 'Мережа підтвердила витрату з вашого гаманця. Майстер перевірить баланс для стейку й покаже умови поповнення через кран.'), next);
+    }
     const pairs = [['Модель', r.model], ['Сума сеансу', r.cap + ' FLOP']];
     if (r.channelId) pairs.push(['Канал', r.channelId]);
     if (r.challengeEnd) pairs.push(['Кінець періоду оскарження', 'блок ' + r.challengeEnd]);
