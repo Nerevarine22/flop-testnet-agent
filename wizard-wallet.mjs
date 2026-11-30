@@ -7,12 +7,36 @@ import { chain } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 
 export const walletFile = 'data/wizard-wallet.json';
+const importedFile = 'data/imported-signer.json';
+export function hasWizardBackup(wallet) {
+  return [walletFile, importedFile].includes(wallet.keyfile);
+}
 export function selectedWallet() {
   const saved = existsSync(walletFile) ? JSON.parse(readFileSync(walletFile, 'utf8')) : {};
   if (saved.address && process.env.FLOP_ADDRESS && process.env.FLOP_ADDRESS !== saved.address)
     throw new Refusal('Локальні налаштування містять дві різні адреси. Перевірте конфігурацію.');
-  return { address: process.env.FLOP_ADDRESS || saved.address || '', did: process.env.FLOP_DID || saved.localDid || '',
-    keyfile: process.env.FLOP_KEYSTORE || (saved.encoded ? walletFile : '') };
+  const address = process.env.FLOP_ADDRESS || saved.address || '';
+  const imported = existsSync(importedFile) && JSON.parse(readFileSync(importedFile, 'utf8')).address === address;
+  return { address, did: process.env.FLOP_DID || saved.localDid || '',
+    keyfile: process.env.FLOP_KEYSTORE || (saved.encoded ? walletFile : imported ? importedFile : '') };
+}
+
+function checkedBackup(json, address) {
+  try {
+    if (!Buffer.from(decodeAddress(json.address)).equals(Buffer.from(decodeAddress(address))) ||
+        typeof json.encoded !== 'string' || !/^[A-Za-z0-9+/]{100,4096}={0,2}$/.test(json.encoded) ||
+        json.encoding.version !== '3' || json.encoding.content[0] !== 'pkcs8' ||
+        !['sr25519','ed25519'].includes(json.encoding.content[1]) ||
+        JSON.stringify(json.encoding.type) !== '["scrypt","xsalsa20-poly1305"]') throw Error();
+    return { address, encoded: json.encoded, encoding: { version: '3', content: ['pkcs8', json.encoding.content[1]], type: ['scrypt','xsalsa20-poly1305'] }, meta: {} };
+  } catch { throw new Refusal('Зашифрований гаманець не відповідає підключеній адресі або має непідтримуваний формат.'); }
+}
+
+export function attachSigner(input) {
+  const wallet = selectedWallet();
+  if (!wallet.address || input.address !== wallet.address || wallet.keyfile || process.env.FLOP_ED25519_SEED || existsSync(importedFile))
+    throw new Refusal('Оновіть стан гаманця. Додати підпис можна лише до підключеної публічної адреси.');
+  saveOnce(importedFile, checkedBackup(input.keyfile, wallet.address));
 }
 
 export async function chooseWallet(input) {
@@ -47,13 +71,16 @@ export async function chooseWallet(input) {
     try {
       if (!/^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(address) || decodeAddress(address).length !== 32) throw Error();
     } catch { throw new Refusal('Введіть публічну адресу SS58 або зареєстрований did:flop.'); }
-    saved = { address, localDid: did };
+    saved = { ...(input.keyfile ? checkedBackup(input.keyfile, address) : { address }), localDid: did };
   } else throw new Refusal('Оберіть спосіб підключення.');
-  mkdirSync('data', { recursive: true, mode: 0o700 });
-  const temp = walletFile + '.' + randomUUID();
-  writeFileSync(temp, JSON.stringify(saved), { flag: 'wx', mode: 0o600, flush: true });
-  try { linkSync(temp, walletFile); } finally { unlinkSync(temp); }
+  saveOnce(walletFile, saved);
   return selectedWallet();
+}
+function saveOnce(file, saved) {
+  mkdirSync('data', { recursive: true, mode: 0o700 });
+  const temp = file + '.' + randomUUID();
+  writeFileSync(temp, JSON.stringify(saved), { flag: 'wx', mode: 0o600, flush: true });
+  try { linkSync(temp, file); } finally { unlinkSync(temp); }
 }
 
 export async function signingPair(wallet, password, uploaded) {
@@ -72,8 +99,8 @@ export async function signingPair(wallet, password, uploaded) {
 }
 
 export function encryptedBackup(wallet) {
-  if (wallet.keyfile !== walletFile) throw new Refusal('У майстрі немає резервної копії для цього гаманця.');
-  const { address, encoded, encoding, meta } = JSON.parse(readFileSync(walletFile, 'utf8'));
+  if (!hasWizardBackup(wallet)) throw new Refusal('У майстрі немає резервної копії для цього гаманця.');
+  const { address, encoded, encoding, meta } = JSON.parse(readFileSync(wallet.keyfile, 'utf8'));
   if (address !== wallet.address || !encoded || !encoding?.type?.includes('xsalsa20-poly1305')) throw new Refusal('Зашифровану копію не знайдено.');
   return { address, encoded, encoding, meta };
 }

@@ -129,6 +129,9 @@ async function action(path, data) {
 const files = { '/': ['welcome.html','text/html'], '/workspace': ['index.html','text/html'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
 files['/orders'] = ['orders.html', 'text/html'];
 files['/orders.js'] = ['orders.js', 'text/javascript'];
+for (const lib of ['util','util-crypto','keyring']) {
+  files['/wallet-lib/' + lib + '.js'] = ['../node_modules/@polkadot/' + lib + '/bundle-polkadot-' + lib + '.js', 'text/javascript'];
+}
 const orderActions = ['/api/orders/quote','/api/orders/submit','/api/orders/check','/api/orders/finalize'];
 const server = http.createServer(async (req, res) => {
   function json(code, value) {
@@ -138,7 +141,8 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" +
+    (req.url === '/' ? "; script-src 'self' 'wasm-unsafe-eval'" : ''));
   if (!['127.0.0.1:4173','localhost:4173'].includes(req.headers.host)) return json(403, { error: 'Invalid host' });
   try {
     if (req.method === 'GET' && Object.hasOwn(files, req.url)) {
@@ -150,7 +154,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
-    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
       return json(403, { error: 'Invalid local request' });
     req.setEncoding('utf8');

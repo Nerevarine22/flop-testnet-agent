@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { chain, formatRaw } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
-import { selectedWallet, chooseWallet, signingPair, walletFile, encryptedBackup } from './wizard-wallet.mjs';
+import { selectedWallet, chooseWallet, signingPair, hasWizardBackup, attachSigner, encryptedBackup } from './wizard-wallet.mjs';
 import { profilesAt } from './registration.mjs';
 import { prepare, broadcast, checkBlock, receipt, availableRaw } from './registration-flow.mjs';
 
 export function wizardState() {
   const w = selectedWallet();
   const record = receipt();
-  return { address: w.address, did: w.did, wizardKey: w.keyfile === walletFile, signer: w.keyfile ? 'local' : process.env.FLOP_ED25519_SEED ? 'legacy' : 'external',
+  return { address: w.address, did: w.did, phraseImport: true, wizardKey: hasWizardBackup(w), signer: w.keyfile ? 'local' : process.env.FLOP_ED25519_SEED ? 'legacy' : 'external',
     record: record?.address === w.address ? record : null, otherRecord: !!record && record.address !== w.address };
 }
 
@@ -18,6 +18,7 @@ export function createWizard({ connect = chain, getWallet = selectedWallet, getR
   let cursor;
   return async function run(path, data) {
     if (path === 'wallet') { await chooseWallet(data); return wizardState(); }
+    if (path === 'signer') { attachSigner(data); return wizardState(); }
     const wallet = getWallet();
     if (!wallet.address) throw new Refusal('Спочатку підключіть гаманець.');
     if (path === 'backup') return encryptedBackup(wallet);

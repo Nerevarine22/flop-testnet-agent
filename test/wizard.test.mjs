@@ -1,10 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWizard } from '../wizard.mjs';
-import { chooseWallet, selectedWallet, encryptedBackup, signingPair } from '../wizard-wallet.mjs';
+import { chooseWallet, selectedWallet, attachSigner, encryptedBackup, signingPair } from '../wizard-wallet.mjs';
+import { Keyring } from '@polkadot/keyring';
+import { cryptoWaitReady, mnemonicGenerate } from '@polkadot/util-crypto';
+
+test('encrypted imports match the selected address, preserve its DID and cannot replace an existing signer', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'flop-import-')), cwd = process.cwd();
+  const vars = ['FLOP_ADDRESS','FLOP_DID','FLOP_KEYSTORE','FLOP_ED25519_SEED'];
+  const previous = vars.map(k => process.env[k]);
+  vars.forEach(k => delete process.env[k]);
+  t.after(() => {
+    process.chdir(cwd);
+    vars.forEach((k,i) => { if (previous[i] !== undefined) process.env[k] = previous[i]; });
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await cryptoWaitReady();
+  for (const type of ['ed25519','sr25519']) {
+    const root = join(dir, type);
+    mkdirSync(root); process.chdir(root);
+    const ring = new Keyring({ type });
+    const pair = ring.createFromUri(mnemonicGenerate());
+    const address = pair.address, keyfile = pair.toJson('test-only-password');
+    pair.lock();
+    const input = { mode: 'existing', address, did: 'did:key:z6Mkfixture' };
+    if (type === 'ed25519') await chooseWallet({ ...input, keyfile });
+    else {
+      await chooseWallet(input);
+      assert.throws(() => attachSigner({ address, keyfile: { ...keyfile, address: ring.createFromUri(mnemonicGenerate()).address } }));
+      assert.equal(selectedWallet().keyfile, '');
+      attachSigner({ address, keyfile });
+    }
+    const wallet = selectedWallet();
+    assert.equal(wallet.did, input.did);
+    assert.equal(encryptedBackup(wallet).encoded, keyfile.encoded);
+    const signer = await signingPair(wallet, 'test-only-password');
+    assert.equal(signer.address, address);
+    assert.equal(signer.type, type); signer.lock();
+    assert.throws(() => attachSigner({ address, keyfile }));
+  }
+});
 
 test('wallet setup persists one encrypted backup and cannot replace the selected wallet', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'flop-wizard-'));

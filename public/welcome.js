@@ -61,6 +61,7 @@ async function load() {
   const r = await fetch('/api/setup');
   if (!r.ok) throw Error('Не вдалося відкрити налаштування.');
   state = await r.json();
+  if (location.hash === '#signer' && state.phraseImport && state.address && state.signer === 'external') return openImport();
   if (state.record) return terminal(state.record);
   if (!state.address) {
     show('choose', 0);
@@ -70,6 +71,7 @@ async function load() {
   show('owner', 0);
   el('ownerAddress').textContent = state.address;
   el('backup').hidden = !state.wizardKey;
+  el('addSigner').hidden = !state.phraseImport || state.signer !== 'external';
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
   if (location.hash === '#funding') await inspect();
@@ -145,7 +147,59 @@ async function inspect() {
     el('funds').textContent = 'Баланс гаманця: ' + data.free + ' тестових FLOP.';
   }
 }
-el('existing').onclick = () => { show('importWallet', 0); el('did').value = state.did || ''; el('did').readOnly = Boolean(state.did); };
+function openImport() {
+  el('importWallet').reset();
+  show('importWallet', 0);
+  el('did').value = state.did || ''; el('did').readOnly = Boolean(state.address || state.did);
+  el('address').value = state.address || ''; el('address').readOnly = Boolean(state.address);
+  el('withPhrase').checked = Boolean(state.address);
+  el('importOption').hidden = !state.phraseImport || Boolean(state.address);
+  togglePhrase();
+}
+function togglePhrase() {
+  const enabled = el('withPhrase').checked;
+  el('phraseFields').hidden = el('phraseFields').disabled = !enabled;
+  el('address').required = enabled;
+  if (!enabled) clearSecrets();
+}
+function clearSecrets() {
+  for (const id of ['seedWords','seedPath','importPassword','importRepeat']) el(id).value = '';
+}
+window.addEventListener('pagehide', clearSecrets);
+el('withPhrase').onchange = togglePhrase;
+el('existing').onclick = el('addSigner').onclick = openImport;
+async function encryptedImport(address) {
+  if (el('importPassword').value !== el('importRepeat').value) throw Error('Паролі не збігаються.');
+  for (const [lib, globalName] of [['util','polkadotUtil'],['util-crypto','polkadotUtilCrypto'],['keyring','polkadotKeyring']]) {
+    if (window[globalName]) continue;
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/wallet-lib/' + lib + '.js'; script.onload = resolve;
+      script.onerror = () => reject(Error('Не вдалося завантажити локальну бібліотеку гаманця.'));
+      document.head.append(script);
+    });
+  }
+  const crypto = window.polkadotUtilCrypto;
+  if (!await crypto.cryptoWaitReady()) throw Error('Браузер не зміг запустити шифрування.');
+  const phrase = el('seedWords').value.trim().normalize('NFKD').replace(/\s+/g, ' ');
+  if (!crypto.mnemonicValidate(phrase)) throw Error('Перевірте слова та їх порядок у seed-фразі.');
+  const path = el('seedPath').value.trim();
+  if (path && !path.startsWith('/')) throw Error('Шлях деривації має починатися з /.');
+  let expected;
+  try { expected = crypto.decodeAddress(address); } catch { throw Error('Введіть публічну адресу гаманця для звірки ключа.'); }
+  for (const type of ['sr25519','ed25519']) {
+    let pair;
+    try { pair = new window.polkadotKeyring.Keyring({ type }).createFromUri(phrase + path); }
+    catch { continue; }
+    try {
+      if (window.polkadotUtil.u8aEq(pair.publicKey, expected)) {
+        try { return pair.toJson(el('importPassword').value); }
+        catch { throw Error('Не вдалося зашифрувати ключ у браузері.'); }
+      }
+    } finally { pair.lock(); }
+  }
+  throw Error('Ця фраза і шлях не відновили введену адресу sr25519 або ed25519. Перевірте адресу й налаштування початкового гаманця.');
+}
 el('download').onclick = () => run('Готуємо зашифрований файл…', async () => {
   const key = await action('backup');
   const url = URL.createObjectURL(new Blob([JSON.stringify(key)], { type: 'application/json' }));
@@ -155,7 +209,11 @@ el('download').onclick = () => run('Готуємо зашифрований фа
   el('notice').textContent = 'Копію передано на завантаження. Зберігайте пароль окремо.';
 });
 el('fresh').onclick = () => show('newWallet', 0);
-for (const b of document.querySelectorAll('form > .back')) b.onclick = () => { b.form.reset(); show('choose', 0); };
+for (const b of document.querySelectorAll('form > .back')) b.onclick = () => {
+  b.form.reset();
+  if (state.address) { history.replaceState(null, '', '/'); run('Відкриваємо гаманець…', load); }
+  else show('choose', 0);
+};
 el('newWallet').onsubmit = e => {
   e.preventDefault();
   if (el('pass').value !== el('repeat').value) { el('notice').textContent = 'Паролі відрізняються. Введіть їх ще раз.'; return; }
@@ -167,7 +225,18 @@ el('newWallet').onsubmit = e => {
   });
 };
 el('importWallet').onsubmit = e => { e.preventDefault(); run('Підключаємо гаманець…', async () => {
-  await action('wallet', { mode: 'existing', address: el('address').value, did: el('did').value });
+  const address = el('address').value.trim();
+  if (el('withPhrase').checked) {
+    let keyfile;
+    try { keyfile = await encryptedImport(address); } finally { clearSecrets(); }
+    if (state.address) await action('signer', { address, keyfile });
+    else await action('wallet', { mode: 'existing', address, did: el('did').value, keyfile });
+    history.replaceState(null, '', '/');
+    await load();
+    el('notice').textContent = 'Зашифрований ключ збережено. Для підпису знадобиться ваш пароль.';
+    return;
+  }
+  await action('wallet', { mode: 'existing', address, did: el('did').value });
   await load();
   await inspect();
 }); };

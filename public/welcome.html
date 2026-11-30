@@ -24,11 +24,21 @@
     <form id="importWallet" hidden><h2>Підключіть наявний гаманець</h2><p>Введіть публічну адресу гаманця. Якщо у вас уже є DID агента, що починається з did:flop, можна ввести лише його.</p>
       <label for="address">Публічна адреса SS58</label><input id="address" autocomplete="off" spellcheck="false">
       <label for="did">DID, якщо є</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… або did:key:…">
+      <label id="importOption" hidden><input type="checkbox" id="withPhrase"> Підключити підпис за seed-фразою</label>
+      <fieldset id="phraseFields" hidden disabled><legend>Імпорт ключа цього гаманця</legend>
+        <p>Браузер перевірить адресу й зашифрує ключ. На локальний сервер буде передано зашифровану копію. Збережіть початкову фразу окремо.</p>
+        <label for="seedWords">Seed-фраза гаманця</label><input id="seedWords" type="password" required maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <details><summary>У гаманця є шлях деривації</summary>
+          <label for="seedPath">Шлях вашого облікового запису</label><input id="seedPath" type="password" maxlength="256" autocomplete="off" placeholder="//0"></details>
+        <label for="importPassword">Новий пароль локальної копії</label><input id="importPassword" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Щонайменше 8 символів">
+        <label for="importRepeat">Повторіть пароль</label><input id="importRepeat" type="password" required autocomplete="new-password">
+      </fieldset>
       <button class="primary">Підключити</button><button class="back" type="button">Назад</button></form>
     <section id="owner" hidden><h2>Перевірте профіль гаманця</h2><p>Пошукаємо агента в підтверджених записах мережі та перевіримо баланс.</p>
       <small>Адреса для Testnet</small><code id="ownerAddress"></code><a class="quiet" href="/orders">Замовити роботу моделі →</a><details id="didInfo" hidden><summary>Показати DID гаманця</summary><code id="walletDid"></code></details>
       <div id="backup" hidden><p>Збережіть зашифровану копію гаманця. Вона разом із паролем дає змогу відновити доступ.</p><button id="download" class="back">Завантажити резервну копію</button></div>
-      <button id="inspect" class="primary">Перевірити профіль і баланс</button></section>
+      <button id="inspect" class="primary">Перевірити профіль і баланс</button>
+      <button id="addSigner" class="back" hidden>Додати підпис за seed-фразою</button></section>
     <section id="funding" hidden>
       <h2 id="fundingTitle"></h2><p id="fundingSummary"></p><p id="fundingInstruction"></p>
       <a id="fundingAction" class="quiet"></a>
