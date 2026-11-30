@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { createWizard, wizardState } from './wizard.mjs';
+import { selectedWallet } from './wizard-wallet.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { balance, chain, formatRaw, profile, verifyPayment } from './chain.mjs';
@@ -7,8 +9,8 @@ import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mj
 import { identity } from './identity.mjs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
-const address = process.env.FLOP_ADDRESS || '';
-const did = process.env.FLOP_DID || '';
+let { address, did } = selectedWallet();
+const wizard = createWizard();
 const savedBroker = existsSync('data/broker.json') ? JSON.parse(readFileSync('data/broker.json', 'utf8')) : null;
 const key = savedBroker ? savedBroker.key : process.env.FLOP_API_KEY;
 const origin = savedBroker ? savedBroker.origin : process.env.FLOP_KEY_ORIGIN || '';
@@ -66,6 +68,11 @@ async function status() {
 }
 
 async function action(path, data) {
+  if (path.startsWith('/api/setup/')) {
+    const result = await wizard(path.slice('/api/setup/'.length), data);
+    if (path === '/api/setup/wallet') ({ address, did } = selectedWallet());
+    return result;
+  }
   if (path === '/api/quote') {
     const scope = key && origin ? (await account()).models : null;
     const quote = await quoteTask(gateway, await catalog(scope), data);
@@ -112,7 +119,7 @@ async function action(path, data) {
   }
 }
 
-const files = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+const files = { '/': ['welcome.html','text/html'], '/workspace': ['index.html','text/html'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
 const server = http.createServer(async (req, res) => {
   function json(code, value) {
     res.writeHead(code, { 'Content-Type': 'application/json' });
@@ -129,8 +136,9 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
       return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
     }
+    if (req.method === 'GET' && req.url === '/api/setup') return json(200, { ...wizardState(), csrf });
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
-    if (req.method !== 'POST' || !['/api/chat','/api/quote','/api/receipt'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.method !== 'POST' || !['/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
       return json(403, { error: 'Invalid local request' });
     req.setEncoding('utf8');
@@ -146,7 +154,7 @@ const server = http.createServer(async (req, res) => {
     busy = true;
     try { return json(200, await action(req.url, data)); } finally { busy = false; }
   } catch (error) {
-    return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : 'Service or evidence unavailable. Reconcile before retrying.' });
+    return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : req.url?.startsWith('/api/setup') ? 'Не вдалося завершити перевірку. Перевірте зв’язок із мережею та стан транзакції.' : 'Service or evidence unavailable. Reconcile before retrying.' });
   }
 });
 server.listen(4173, '127.0.0.1', () => console.log('FLOP workspace: http://127.0.0.1:4173'));

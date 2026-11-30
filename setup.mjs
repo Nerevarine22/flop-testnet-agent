@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { decodeAddress, base58Decode, cryptoWaitReady } from '@polkadot/util-crypto';
 import { identity } from './identity.mjs';
 
+import { walletFile } from './wizard-wallet.mjs';
 const rl = localTerminal();
 try {
-  if (existsSync('.env')) throw Error('Existing .env preserved. Resume with npm start and npm run doctor.');
+  if ((existsSync('.env') || existsSync(walletFile))) throw Error('Existing .env preserved. Resume with npm start and npm run doctor.');
   console.log('1. Create a dedicated Testnet did:key and Ed25519 wallet\n2. Connect an existing DID or public wallet\n3. Read-only preview');
   const choice = (await rl.question('Choose 1, 2 or 3: ')).trim();
   let did = '', address = '', keyfile = '';
@@ -50,6 +51,6 @@ try {
     console.log('Run npm start and run npm run doctor. For on-chain registration, start with npm run register -- --status.');
   }
 } catch {
-  console.error(existsSync('.env') ? 'Existing configuration preserved. Resume with npm start and npm run doctor.' : 'Setup incomplete. Check your public identifiers, wallet password confirmation, Testnet availability and existing keyfiles. Preserve any existing backup.');
+  console.error((existsSync('.env') || existsSync(walletFile)) ? 'Existing configuration preserved. Resume with npm start and npm run doctor.' : 'Setup incomplete. Check your public identifiers, wallet password confirmation, Testnet availability and existing keyfiles. Preserve any existing backup.');
   process.exitCode = 1;
 } finally { rl.close(); }

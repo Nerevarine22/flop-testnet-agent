@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Реєстрація агента · FLOP Testnet</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
+  <script src="/welcome.js" defer></script>
+</head>
+<body>
+<header class="topbar"><nav class="wrap"><a class="brand" href="/" aria-label="FLOP"><i aria-hidden="true"></i>FLOP</a><span class="product">Testnet</span><a class="docs" href="/workspace">Робоча панель ↗</a></nav></header>
+<main class="onboard">
+  <h1>Реєстрація агента</h1><p class="lead">Підключіть гаманець, щоб знайти свого агента або створити профіль у тестовій мережі FLOP.</p>
+  <ol class="steps" aria-label="Етапи реєстрації"><li>Гаманець</li><li>Профіль</li><li>Підтвердження</li><li>Результат</li></ol>
+  <section class="panel guide" aria-live="polite">
+    <section id="choose" hidden><h2>З якого гаманця почнемо?</h2><p>Гаманець буде власником профілю агента.</p>
+      <button class="choice" id="existing">Підключити мій гаманець<span>Ввести публічну адресу або DID зареєстрованого агента.</span></button>
+      <button class="choice" id="fresh">Створити новий гаманець<span>Створити окремий гаманець для Testnet на цьому комп’ютері.</span></button>
+      <a class="quiet" href="/workspace">Лише переглянути панель →</a>
+    </section>
+    <form id="newWallet" hidden><h2>Захистіть новий гаманець</h2><p>Пароль шифрує файл гаманця на цьому комп’ютері. Збережіть його: відновити пароль через сайт неможливо.</p>
+      <label for="pass">Новий пароль</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Щонайменше 8 символів">
+      <label for="repeat">Повторіть пароль</label><input id="repeat" type="password" required autocomplete="new-password">
+      <button class="primary">Створити гаманець Testnet</button><button class="back" type="button">Назад</button></form>
+    <form id="importWallet" hidden><h2>Підключіть наявний гаманець</h2><p>Введіть публічну адресу гаманця. Якщо у вас уже є DID агента, що починається з did:flop, можна ввести лише його.</p>
+      <label for="address">Публічна адреса SS58</label><input id="address" autocomplete="off" spellcheck="false">
+      <label for="did">DID, якщо є</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… або did:key:…">
+      <button class="primary">Підключити</button><button class="back" type="button">Назад</button></form>
+    <section id="owner" hidden><h2>Перевірте профіль гаманця</h2><p>Пошукаємо агента в підтверджених записах мережі та перевіримо баланс.</p>
+      <small>Адреса для Testnet</small><code id="ownerAddress"></code><details id="didInfo" hidden><summary>Показати DID гаманця</summary><code id="walletDid"></code></details>
+      <div id="backup" hidden><p>Збережіть зашифровану копію гаманця. Вона разом із паролем дає змогу відновити доступ.</p><button id="download" class="back">Завантажити резервну копію</button></div>
+      <button id="inspect" class="primary">Перевірити профіль і баланс</button></section>
+    <form id="profile" hidden><h2>Як назвати агента?</h2><p>У цього гаманця ще немає зареєстрованого профілю. Ім’я буде публічним.</p><p id="funds"></p>
+      <label for="agentName">Ім’я агента</label><input id="agentName" required maxlength="32" placeholder="Наприклад, Atlas">
+      <button class="primary">Розрахувати умови</button></form>
+    <section id="review" hidden><h2>Перевірте умови реєстрації</h2>
+      <dl id="terms"></dl><small>У потрібну суму входить також залишок, який має зберігатися на гаманці.</small><p>Мережа резервує 10 тестових FLOP. Для цієї мінімальної суми в документації не описано способу виведення. Комісію мережа стягує окремо.</p>
+      <div id="shortfall" hidden><p>Доступних коштів замало. Перевірте адресу під час поповнення через офіційний сервіс.</p><a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">Відкрити кран Testnet ↗</a></div>
+      <form id="sign" hidden><div id="fileBox" hidden><label for="keyfile">Зашифрована резервна копія гаманця (Polkadot JSON)</label><input id="keyfile" type="file" accept=".json,application/json"></div>
+      <div id="pwBox"><label for="unlock">Пароль гаманця</label><input id="unlock" type="password" autocomplete="off"></div>
+      <label class="consent"><input id="consent" type="checkbox" required> Погоджуюся зарезервувати 10 FLOP і сплатити вказану орієнтовну комісію.</label>
+      <button class="primary">Підписати й зареєструвати</button></form>
+      <details id="external" hidden><summary>Підписати у власному зовнішньому гаманці</summary><p>Відкрийте декодування виклику у своєму гаманці Testnet. Вставте код, перевірте назву, стейк і власника та підтвердьте там. Після фіналізації натисніть «Перевірити профіль» нижче.</p><code id="call"></code></details>
+      <button id="change" class="back">Змінити ім’я</button><button id="recheck" class="back">Перевірити профіль</button></section>
+    <section id="result" hidden><h2 id="resultTitle"></h2><p id="explanation"></p><dl id="outcome"></dl>
+      <div id="tracking" hidden><button id="check" class="primary">Перевірити підтвердження</button>
+      <details><summary>Маю хеш блока з FLOPScan</summary><label for="block">Хеш фіналізованого блока</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Перевірити цей блок</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Відкрити FLOPScan ↗</a></div>
+      <a class="quiet" href="/workspace">Перейти до робочої панелі →</a></section>
+    <p id="notice" role="status">Відкриваємо локальні налаштування…</p><button id="resume" class="back" hidden>Відновити стан</button>
+  </section>
+</main></body></html>

@@ -1,0 +1,29 @@
+.onboard { max-width: 740px; margin: 52px auto 72px; padding: 0 20px; }
+.onboard h1 { font-size: clamp(32px, 6vw, 50px); line-height: 1.12; color: var(--ink); }
+.lead { margin-top: 12px; color: var(--muted); max-width: 60ch; }
+.steps { display: flex; list-style: none; gap: 10px; padding: 0; margin: 28px 0 16px; counter-reset: step; }
+.steps li { flex: 1; min-width: 0; border-top: 3px solid var(--line); padding: 7px 0; font-size: 13px; color: var(--muted); }
+.steps li::before { counter-increment: step; content: counter(step) ". "; }
+.steps li[aria-current] { border-color: var(--blue); color: var(--blue); font-weight: 700; }
+.guide { padding: clamp(20px, 4vw, 36px); }
+.guide h2 { margin: 0 0 12px; }
+.guide p { margin: 10px 0 16px; }
+.guide p, .guide dd, .guide code { overflow-wrap: anywhere; }
+.guide label { display: block; font-weight: 600; margin: 13px 0 5px; }
+.guide input:not([type=checkbox]) { width: 100%; padding: 10px 12px; border: 1px solid #abb4c4; border-radius: 7px; color: var(--ink); background: #fff; }
+.guide .primary, .guide .back, .choice { padding: 11px 16px; margin: 12px 6px 0 0; }
+.guide .primary { background: var(--blue); color: white; }
+.back { color: var(--blue); background: #eef1ff; }
+.choice { display: block; width: 100%; text-align: left; font-size: 16px; color: var(--ink); background: #f6f8fe; border: 1px solid #d0d8f0; }
+.choice:hover, .back:hover { background: #e9edff; }
+.choice span { display: block; color: var(--muted); font-size: 14px; font-weight: 400; margin-top: 2px; }
+.quiet { display: inline-block; margin-top: 18px; }
+.guide small { display: block; }
+.guide code { display: block; border-radius: 6px; padding: 10px; background: #f2f4f7; user-select: all; }
+.guide dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 16px; margin: 16px 0; }
+.guide dt { color: var(--muted); }
+.guide dd { margin: 0; font-weight: 600; }
+.guide .consent { font-weight: 400; }
+#notice:not(:empty) { padding: 10px; background: #f0f3fc; border-radius: 6px; }
+#notice:empty, .guide [hidden] { display: none; }
+@media (max-width: 480px) { .onboard { margin-top: 28px; } .steps { gap: 5px; } .steps li { font-size: 11px; } .guide dl { grid-template-columns: 1fr; gap: 2px; } .guide dd { margin-bottom: 7px; } }
