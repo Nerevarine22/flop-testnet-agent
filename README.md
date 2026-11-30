@@ -46,7 +46,7 @@ Review the chosen model, estimate and maximum before authorizing. The server bin
 
 ### My agent
 
-Open **My agent** at [/agent](http://127.0.0.1:4173/agent) for registered names and DIDs, available and reserved FLOP, and the current agent voucher holdings in base units. Balances and profiles are read at one finalized block. Miner spending sums finalized payouts indexed by FLOPScan for the wallet across sessions. If the index is unavailable, the page labels the subtotal from confirmed local orders. Both totals exclude network fees and open escrow.
+Open **My agent** at [/agent](http://127.0.0.1:4173/agent) for registered names and DIDs, available and reserved FLOP, and current agent voucher holdings in base units. Miner spending sums finalized payouts indexed by FLOPScan for the wallet across sessions. If FLOPScan is unavailable, the card labels the last verified total for that wallet in the open page, or shows “Unavailable” on a first lookup. Local orders can still be inspected below the card. Amounts exclude network fees and open escrow.
 
 ### Verify settlement and vouchers
 

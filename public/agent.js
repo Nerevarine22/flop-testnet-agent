@@ -1,5 +1,6 @@
 const field = id => document.getElementById(id);
 const explorer = 'https://testnet.flopscan.io/';
+let lastIndexed = null;
 const element = (tag, text) => {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -19,13 +20,22 @@ function renderLocal({ address, did }) {
   field('accountExplorer').href = explorer + 'account/' + encodeURIComponent(address);
 }
 
-function renderPayments(spending, indexed, localPayments) {
-  field('agentSpent').textContent = spending.total + ' FLOP';
-  const count = spending.payments.length;
-  field('agentCount').textContent = count + (count === 1 ? ' finalized payment' : ' finalized payments') + (indexed ? ' · FLOPScan' : ' · local records only');
-  field('paymentScope').textContent = (indexed ? 'Finalized miner payouts indexed for this wallet.' : 'Showing confirmed orders from this local profile only.') +
-    ' Amounts exclude network fees and open escrow.';
-  const labels = new Map(localPayments.map(p => [p.channelId, p.model]));
+function renderPayments(local, state) {
+  const indexed = lastIndexed?.address === local.address ? lastIndexed.spending : null;
+  const spending = indexed ?? local.spending;
+  const checking = state === 'loading';
+  const count = indexed?.payments.length;
+  const source = checking ? 'Checking FLOPScan…' : 'FLOPScan unavailable';
+  field('agentSpent').textContent = indexed ? indexed.total + ' FLOP' : checking ? '…' : 'Unavailable';
+  field('agentCount').textContent = indexed
+    ? count + (count === 1 ? ' finalized payment' : ' finalized payments') + ' · ' +
+      (state === 'ready' ? 'FLOPScan' : 'Last verified · ' + source)
+    : source;
+  field('agentCount').classList.toggle('working', checking);
+  field('paymentScope').textContent = indexed ? 'Finalized wallet payments. Amounts exclude network fees and open escrow.'
+    : 'Local order history. ' + (local.spending.payments.length ? 'Local subtotal: ' + local.spending.total + ' FLOP. ' : '') +
+      (checking ? 'Loading wallet-wide payments…' : 'Wallet-wide history is unavailable.');
+  const labels = new Map(local.spending.payments.map(p => [p.channelId, p.model]));
   field('agentPayments').replaceChildren(...spending.payments.map(payment => {
     const row = document.createElement('li');
     const link = element('a', payment.model || labels.get(payment.channelId) || 'Miner ' + payment.miner.slice(0, 8) + '…' + payment.miner.slice(-5));
@@ -74,13 +84,14 @@ async function refreshAgent() {
   field('agentData').hidden = field('agentEmpty').hidden = true;
   try {
     const local = await read('/api/agent');
+    if (lastIndexed?.address !== local.address) lastIndexed = null;
     if (!local.address) {
       field('agentEmpty').hidden = false;
       status.textContent = 'No wallet connected.';
       return;
     }
     renderLocal(local);
-    renderPayments(local.spending, false, local.spending.payments);
+    renderPayments(local, 'loading');
     field('agentData').hidden = false;
     field('agentProfiles').textContent = 'Looking up registered agents…';
     field('agentBalance').textContent = field('agentVouchers').textContent = '…';
@@ -88,8 +99,10 @@ async function refreshAgent() {
     field('agentBlock').hidden = true;
     status.textContent = 'Reading finalized testnet data…';
     const payments = read('/api/agent/payments').then(result => {
-      if (result.address === local.address) renderPayments(result.spending, true, local.spending.payments);
-    }).catch(() => { field('paymentScope').textContent += ' FLOPScan is unavailable.'; });
+      if (result.address !== local.address) throw Error('Wallet changed');
+      lastIndexed = result;
+      renderPayments(local, 'ready');
+    }).catch(() => renderPayments(local, 'unavailable'));
     const [network] = await Promise.allSettled([read('/api/agent/network'), payments]);
     if (network.status !== 'fulfilled') throw Error('Network snapshot unavailable');
     const snapshot = network.value;
