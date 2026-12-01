@@ -1,4 +1,21 @@
-try {
+const manifestUrl = 'https://flop.network/releases.json';
+
+async function checkReleaseManifest() {
+  try {
+    const response = await fetch(manifestUrl, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const manifest = await response.json();
+    if (!manifest?.cli?.latest) throw Error('missing cli.latest in the release manifest');
+  } catch (error) {
+    let reason = error.cause?.code || error.cause?.message || error.message;
+    if (error.name === 'TimeoutError') reason = 'request timed out after 8 seconds';
+    if (error instanceof SyntaxError) reason = 'response is not valid JSON';
+    throw Error('Release manifest check failed at ' + manifestUrl + ' (' + reason + '). Check access to this URL from this computer and rerun npm run doctor.');
+  }
+  console.log('Release manifest: reachable (' + manifestUrl + ')');
+}
+
+async function reportDashboard() {
   const response = await fetch('http://127.0.0.1:4173/api/status', { redirect: 'error', signal: AbortSignal.timeout(65000) });
   if (!response.ok) throw Error();
   const s = await response.json();
@@ -24,7 +41,14 @@ try {
   else if (!Number(s.limit) || !s.models.length) next = 'Review the budget and model availability before inference.';
   else next = 'Open the dashboard and preview a genuine task within your budget.';
   console.log('Next step:', next);
-} catch {
-  console.error('Start the local dashboard with npm start, then run npm run doctor again.');
+}
+
+try {
+  await checkReleaseManifest();
+  await reportDashboard().catch(() => {
+    throw Error('Start the local dashboard with npm start, then run npm run doctor again.');
+  });
+} catch (error) {
+  console.error(error.message);
   process.exitCode = 1;
 }
