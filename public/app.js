@@ -54,8 +54,7 @@ navigation.innerHTML = `<div class="nav-inner">
   <nav id="mainNav" aria-label="Main navigation">
     <a href="/" data-area="setup">Agent setup</a>
     <a href="/agent" data-area="agent">My agent</a>
-    <a href="/orders" data-area="orders">Model orders</a>
-    <a href="/workspace" data-area="broker">Broker console</a>
+    <a href="/workspace" data-area="broker">Broker requests</a>
     <a href="/#agentFaucet" data-area="faucet">Faucet</a>
     <a href="/#backup" data-area="recovery">Recovery</a>
     <a class="explorer" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">FLOPScan</a>
@@ -98,6 +97,28 @@ function initializeBroker() {
     return node;
   }
 
+  const taskTemplates = {
+    explain: ["Explain this in plain language and give one short example.", "How do a wallet address and an agent DID differ on FLOP Testnet?"],
+    plan: ["Give three practical steps and a way to check each result.", "How do I verify that a miner was paid for my task on FLOP Testnet?"],
+    questions: ["Write three short review questions on this topic, followed by a brief answer key.", "Wallet balance, agent stake and network fees on FLOP Testnet."]
+  };
+  function previewTask() {
+    const [instruction, example] = taskTemplates[get('taskKind').value];
+    const topic = get('taskTopic').value.trim() || example;
+    get('taskPreview').textContent = instruction + '\n\n' + topic;
+    get('useTask').textContent = get('prompt').value.trim() ? "Replace task" : "Use this task";
+  }
+  get('taskTopic').maxLength = get('prompt').maxLength - Math.max(...Object.values(taskTemplates).map(([text]) => text.length)) - 2;
+  get('taskGenerator').ontoggle = previewTask;
+  get('taskKind').onchange = get('taskTopic').oninput = get('prompt').oninput = previewTask;
+  get('useTask').onclick = () => {
+    previewTask();
+    get('prompt').value = get('taskPreview').textContent;
+    get('taskGenerator').open = false;
+    get('prompt').dispatchEvent(new Event('input', { bubbles: true }));
+    get('prompt').focus();
+  };
+
   function statusGroup(title, rows) {
     const list = document.createElement('dl');
     for (const [label, value, style] of rows) {
@@ -125,6 +146,8 @@ function initializeBroker() {
       ])
     );
 
+    get('connectBroker').hidden = data.credentialConfigured;
+    get('profileDirectory').textContent = data.profileDirectory || 'the active profile directory';
     const model = get('model');
     const previous = model.value;
     model.replaceChildren(...data.models.map(id => new Option(id, id)));

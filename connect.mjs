@@ -1,9 +1,12 @@
 import { localTerminal } from './terminal.mjs';
+import { parseArgs } from 'node:util';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { profile } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 
 async function connect() {
+  const { values } = parseArgs({ options: { profile: { type: 'string' } } });
+  if (values.profile) process.chdir(values.profile);
   const file = 'data/broker.json';
   if (existsSync(file)) throw new Refusal('A local broker configuration already exists. Review it privately before changing access.');
   if (!process.stdin.isTTY) throw new Refusal('Run this command yourself in an interactive local terminal.');

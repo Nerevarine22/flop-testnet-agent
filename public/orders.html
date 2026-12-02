@@ -10,64 +10,18 @@
 <body>
 <header id="siteNav" class="site-nav"></header>
 <main class="onboard">
-<header class="hero"><div class="intro"><h1 id="pageTitle">Model orders</h1><p id="pageIntro">Send work to an independent miner and track the payment from your wallet.</p></div></header>
-<div class="order-tabs" aria-label="Order views"><a id="newTab" href="/orders">New order</a><a id="historyTab" href="#history">Order history</a></div>
-  <p id="notice" role="status">Loading wallet and orders…</p>
-  <section class="guide panel" id="connect" hidden><h2>Connect a wallet</h2><p>Connect the paying wallet in Agent setup to place an order.</p><a class="next-action" href="/">Open agent setup</a></section>
-  <section class="guide panel" id="directory" aria-labelledby="minerTitle">
-    <div class="stage-label">Step 1 of 3</div><h2 id="minerTitle">Choose a miner</h2>
-    <label for="minerChoice">Miner and model</label>
-    <select id="minerChoice"><option value="">Loading miners…</option></select>
-    <p id="directoryStatus" role="status"></p>
-    <dl id="minerDetails" hidden></dl>
-    <button type="button" class="back" id="refreshMiners">Refresh miners</button>
-  </section>
-  <form class="guide panel" id="compose" hidden>
-    <div class="stage-label">Step 2 of 3</div><h2>Define the task</h2>
-    <details id="taskGenerator">
-      <summary>Start with a task template</summary>
-      <label for="taskKind">Task type</label>
-      <select id="taskKind">
-        <option value="explain">Plain-language explanation</option>
-        <option value="plan">Step-by-step plan</option>
-        <option value="questions">Review questions</option>
-      </select>
-      <label for="taskTopic">Topic or notes (optional)</label>
-      <textarea id="taskTopic" rows="2" placeholder="e.g. Verify a miner payment"></textarea>
-      <small>Leave the topic blank to use a FLOP Testnet example.</small>
-      <p id="taskPreview"></p>
-      <button type="button" class="back" id="useTask">Use this task</button>
-    </details>
-    <label for="prompt">Task</label>
-    <textarea id="prompt" required maxlength="8000" placeholder="Summarize these notes and suggest three next steps…"></textarea>
-    <label for="maxTokens">Maximum output</label>
-    <select id="maxTokens"><option value="128">128 tokens</option><option value="512" selected>512 tokens</option><option value="1024">1024 tokens</option><option value="2048">2048 tokens</option></select>
-    <fieldset id="manualMiner" hidden disabled><legend>Miner connection details</legend>
-      <p>Enter the operator endpoint. The app checks the signed offer to identify the miner and model.</p>
-      <label for="endpoint">Miner HTTPS endpoint</label><input id="endpoint" type="url" placeholder="https://…" required spellcheck="false">
-      <details><summary>Enter miner details manually</summary>
-      <label for="miner">Miner wallet (SS58)</label><input id="miner" spellcheck="false">
-      <label for="model">Operator model name</label><input id="model" placeholder="e.g. qwen/qwen3-8b" spellcheck="false"></details>
-    </fieldset>
-    <label for="cap">Session escrow in FLOP</label>
-    <input id="cap" inputmode="decimal" aria-describedby="capHelp" placeholder="Amount in FLOP" required>
-    <small id="capHelp">The wallet reserves this amount for one request. Settlement may use the full escrow. Network fees are additional.</small>
-    <div id="amountChoices" hidden>
-      <button type="button" class="back" id="regularAmount"></button>
-      <button type="button" class="back" id="starterAmount" hidden></button>
-    </div>
-    <p id="publicWalletHint" hidden>This is a read-only wallet. You can <a href="/#signer">connect a signing key</a> or supply its encrypted JSON at checkout.</p>
-    <button class="primary">Review order</button>
-  </form>
+<header class="hero"><div class="intro"><h1 id="pageTitle">Wallet order history</h1><p>Check payments and recover replies from earlier wallet orders.</p></div></header>
+<a class="quiet" href="/workspace">New broker request</a>
+<p id="notice" role="status">Loading wallet orders…</p>
   <form class="guide panel" id="approve" hidden>
-    <div class="stage-label" id="orderReviewStep">Step 3 of 3</div><h2 id="approvalTitle">Review order</h2>
+    <h2>Finalize settlement</h2>
     <dl id="terms"></dl>
-    <p id="consent"></p>
+    <p>The challenge period has ended. Review the fee before signing the finalization transaction.</p>
     <label id="fileField" hidden>Encrypted wallet JSON<input id="keyfile" type="file" accept=".json,application/json"></label>
     <label id="passField">Wallet password<input id="password" type="password" autocomplete="off"></label>
     <small>Signing happens on this computer. The form clears your password after submission.</small>
-    <button class="primary" id="send">Sign and place order</button><button type="button" class="back" id="cancel">Back</button>
+    <button class="primary" id="send">Sign finalization</button><button type="button" class="back" id="cancel">Back</button>
   </form>
-  <section class="guide panel" id="history" hidden><h2>Order history</h2><p id="emptyHistory" hidden>No orders for this wallet yet. <a href="/orders">Create an order</a> to run a task.</p><div id="entries"></div></section>
+  <section class="guide panel" id="history" hidden><h2>Order history</h2><p id="emptyHistory" hidden>No orders for this wallet yet. <a href="/workspace">Open the broker console</a> to run a task.</p><div id="entries"></div></section>
 </main>
 </body></html>

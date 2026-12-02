@@ -73,7 +73,7 @@ async function status() {
   ]);
   return { address, did, origin: base, chainVerified: !!network.value?.verified, profiles: network.value?.profiles ?? null,
     balance: funds.value ?? null, faucet: { status: faucet.value?.faucet?.status }, models: models.value ?? [],
-    credentialConfigured: !!key, allowance: allowance.value ?? null, limit, committed: formatRaw(journal.committed()),
+    profileDirectory: process.cwd(), credentialConfigured: !!key, allowance: allowance.value ?? null, limit, committed: formatRaw(journal.committed()),
     history: journal.rows.slice(0, 30), pending: journal.rows.some(r => r.pending), csrf };
 }
 
@@ -81,8 +81,6 @@ async function action(path, data) {
   if (path === '/api/setup/faucet-preview') return faucetClaims.preview();
   if (path === '/api/setup/faucet-submit') return faucetClaims.submit(data);
   if (path === '/api/setup/faucet-check') return faucetClaims.check(data);
-  if (path === '/api/orders/quote') return orders.quote(data);
-  if (path === '/api/orders/submit') return orders.submit(data);
   if (path === '/api/orders/check') return orders.check(data.id);
   if (path === '/api/orders/finalize') return orders.finish(data);
   if (path.startsWith('/api/setup/')) {
@@ -144,7 +142,7 @@ files['/agent.js'] = ['agent.js', 'text/javascript'];
 for (const lib of ['util','util-crypto','keyring']) {
   files['/wallet-lib/' + lib + '.js'] = ['../node_modules/@polkadot/' + lib + '/bundle-polkadot-' + lib + '.js', 'text/javascript'];
 }
-const orderActions = ['/api/orders/quote','/api/orders/submit','/api/orders/check','/api/orders/finalize'];
+const orderActions = ['/api/orders/check','/api/orders/finalize'];
 const server = http.createServer(async (req, res) => {
   function json(code, value) {
     res.writeHead(code, { 'Content-Type': 'application/json' });

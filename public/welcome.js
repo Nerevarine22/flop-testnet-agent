@@ -136,18 +136,23 @@ function registrationGap(available, target, includesFee) {
     "Additional balance required: " + amount + " FLOP plus the network fee.";
 }
 async function funding(available, target, includesFee) {
-  let orders;
-  try {
-    const response = await fetch('/api/orders');
-    if (response.ok) orders = (await response.json()).orders.filter(r => r.address === state.address);
-  } catch { /* An unavailable journal must not prompt a repeat purchase. */ }
-  const paid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.txHash && Number(r.evidence.minerPaid) > 0);
+  async function read(path) {
+    const response = await fetch(path);
+    if (response.ok) return response.json();
+  }
+  const [local, indexed] = await Promise.allSettled([read('/api/orders'), read('/api/agent/payments')]);
+  const orders = local.value?.orders?.filter(r => r.address === state.address);
+  const payments = indexed.value?.address === state.address ? indexed.value.spending?.payments : null;
+  const localPaid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.blockHash &&
+    r.evidence.txHash && r.miner && r.miner !== state.address && Number(r.evidence.minerPaid) > 0);
+  const paid = payments?.find(p => p.miner && p.miner !== state.address && Number(p.amount) > 0) ||
+    (localPaid && { amount: localPaid.evidence.minerPaid, txHash: localPaid.evidence.txHash });
   const pending = orders?.some(r => !['paid','failed','rejected','closed'].includes(r.phase));
   const faucet = '#agentFaucet';
   let step, title, instruction, label, href;
   if (paid) {
     step = 3; title = "Check your faucet refill";
-    instruction = "Your miner payment is confirmed. If you previously received a starter grant, the faucet checks your spend and 24-hour cooldown for a 10 FLOP refill. A wallet funded by transfer can request its first 1 FLOP grant.";
+    instruction = "This wallet has a finalized miner payment. The faucet checks whether eligible spend followed the previous grant and applies its rolling 24-hour limit. A first claim pays 1 FLOP; an eligible refill pays 10.";
     label = "Open faucet"; href = faucet;
   } else if (!orders || pending) {
     step = 2; title = "Check the existing payment";
@@ -156,22 +161,34 @@ async function funding(available, target, includesFee) {
     label = "View order history"; href = '/orders#history';
   } else if (available === '0') {
     step = 1; title = "Fund your wallet";
-    instruction = "Review the recipient in the faucet and sign the claim. Check your balance after the transfer.";
+    instruction = "Your first faucet claim is 1 test FLOP. Check the receiving address, sign the claim and wait for the transfer to finalize. Then return to pay for your first model task.";
     label = "Open faucet"; href = faucet;
   } else {
-    step = 2; title = "Run your first inference";
-    instruction = "Choose an independent miner and give it a task. You can spend part of the starter grant. Leave enough FLOP for network fees.";
-    label = "Choose a miner"; href = '/orders';
+    step = 2;
+    if (!payments) {
+      title = "Wallet payment history is unavailable";
+      instruction = "Refresh status to check for an existing settlement before paying again. You can also check your original FLOP Chat receipt.";
+      label = "View wallet activity"; href = '/agent';
+    } else {
+      title = "Use your starter grant for inference";
+      instruction = "Use the wallet that received the grant. You can do this without a broker API key. If you have already sent a task, check its original receipt before paying again.";
+      label = "Open FLOP Chat"; href = 'https://chat.flop.network/';
+    }
   }
   el('fundingTitle').textContent = title;
   show('funding', step);
   el('fundingAddress').textContent = state.address;
   el('fundingSummary').textContent = available + ' FLOP';
   el('fundingInstruction').textContent = instruction;
+  el('firstSpendGuide').hidden = href !== 'https://chat.flop.network/';
   const link = el('fundingAction');
-  link.textContent = label; link.href = href; link.target = '_self'; link.rel = 'noreferrer';
+  link.textContent = label; link.href = href; link.target = href.startsWith('https://') ? '_blank' : '_self'; link.rel = 'noreferrer';
   el('paymentProof').hidden = !paid;
-  el('paymentProof').textContent = paid ? "Miner payment · " + paid.evidence.minerPaid + " FLOP. Transaction " + paid.evidence.txHash : '';
+  el('previousGrantHelp').hidden = !paid;
+  if (paid) {
+    el('paymentProof').textContent = 'View finalized payment of ' + paid.amount + ' FLOP on FLOPScan';
+    el('paymentProof').href = 'https://testnet.flopscan.io/transactions/' + encodeURIComponent(paid.txHash);
+  }
   el('externalSpend').hidden = !!paid;
   el('fundingTarget').textContent = "Registration requires 10 FLOP for the stake, a minimum remaining balance and the network fee. " + registrationGap(available, target, includesFee);
   el('refreshFunding').textContent = step === 2 ? "Refresh status" : "Check balance";

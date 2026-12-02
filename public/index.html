@@ -17,6 +17,20 @@
         <form id="request-form">
           <label for="model">Model</label>
           <select id="model" disabled><option>Checking model catalog…</option></select>
+          <details id="taskGenerator">
+            <summary>Start with a task template</summary>
+            <label for="taskKind">Task type</label>
+            <select id="taskKind">
+              <option value="explain">Plain-language explanation</option>
+              <option value="plan">Step-by-step plan</option>
+              <option value="questions">Review questions</option>
+            </select>
+            <label for="taskTopic">Topic or notes (optional)</label>
+            <textarea id="taskTopic" rows="2" placeholder="e.g. Verify a miner payment"></textarea>
+            <small>Leave the topic blank to use a FLOP Testnet example.</small>
+            <p id="taskPreview"></p>
+            <button type="button" class="back" id="useTask">Use this task</button>
+          </details>
           <label for="prompt">Prompt</label>
           <textarea id="prompt" maxlength="8000" placeholder="Describe the task you want the model to work on."></textarea>
           <label for="cap">Maximum FLOP per request</label>
@@ -31,7 +45,9 @@
       <aside class="panel connection">
         <div class="panel-head"><span aria-hidden="true" class="icon net-icon">⌁</span><h2>Connection</h2><button id="refresh" type="button">Refresh</button></div>
         <div id="status" aria-live="polite"><p class="muted">Checking public services…</p></div>
-        <a href="/">Open registration guide</a>
+        <p id="connectBroker" hidden>Ask your Testnet broker for a key and its issuing HTTPS origin. From the repository, run <code>npm run connect -- --profile "PROFILE_DIRECTORY"</code>. Replace PROFILE_DIRECTORY with <code id="profileDirectory"></code>. Set a spending limit and restart the server with this profile.</p>
+        <p>Broker requests use your key's allowance. To spend your faucet grant, follow the <a href="/#funding">wallet funding steps</a>.</p>
+        <a href="/orders#history">Earlier wallet orders</a>
         <p><a href="/#backup">Wallet recovery file</a> · <a href="/#agentFaucet">Agent faucet</a></p>
       </aside>
     </div>

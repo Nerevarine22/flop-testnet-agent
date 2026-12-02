@@ -6,7 +6,6 @@ const phases = {
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
 let setup, approval, orders = [], busy = false;
-let miners = [];
 function node(tag, text) {
   const n = document.createElement(tag);
   n.textContent = text;
@@ -15,74 +14,6 @@ function node(tag, text) {
 function facts(list, pairs) {
   list.replaceChildren(...pairs.flatMap(([key, value]) => [node('dt', key), node('dd', value)]));
 }
-function showMiner() {
-  const value = el('minerChoice').value;
-  const row = miners.find(m => m.id === value);
-  el('manualMiner').hidden = el('manualMiner').disabled = value !== 'manual';
-  el('minerDetails').hidden = !row;
-  el('amountChoices').hidden = !row;
-  if (!row) return;
-  el('regularAmount').textContent = "Use minimum · " + row.minimum + ' FLOP';
-  el('starterAmount').hidden = !row.starter;
-  if (row.starter) el('starterAmount').textContent = "Use starter amount · " + row.starter + ' FLOP';
-  const pairs = [["Operator", row.source], ["Model", row.model], ["Miner wallet", row.miner],
-    ["Miner endpoint", row.endpoint], ["Standard minimum", row.minimum + " FLOP + fee"]];
-  if (row.starter) pairs.push(["Starter rate", "From " + row.starter + " FLOP if the operator accepts this wallet at the starter rate."]);
-  facts(el('minerDetails'), pairs);
-}
-async function loadMiners() {
-  const select = el('minerChoice'), selected = select.value;
-  el('directoryStatus').textContent = "Loading miner directory…";
-  let status;
-  try {
-    const data = await get('/api/miners');
-    miners = data.miners;
-    status = miners.length ? "Operators list " + miners.length + " available miners. Updated at " +
-      new Date(data.updated).toLocaleTimeString('en-GB') + '.' : "No ready miners in the available directories.";
-    if (data.unavailable.length) status += " No recent data from " + data.unavailable.join(', ') + '.';
-  } catch { miners = []; status = "Directory unavailable. Refresh the list or enter a known endpoint."; }
-  const options = miners.map(m => new Option(m.model + ' · ' + new URL(m.endpoint).hostname.split('.')[0] + ' (' + m.source + ') · ' + m.minimum + ' FLOP', m.id));
-  select.replaceChildren(new Option("Select a miner", ''), ...options, new Option("Enter endpoint manually…", 'manual'));
-  if (selected === 'manual' || miners.some(m => m.id === selected)) select.value = selected;
-  else if (selected) status += " Your previous selection is no longer available.";
-  showMiner();
-  el('directoryStatus').textContent = status;
-}
-el('minerChoice').onchange = showMiner;
-function useAmount(key) {
-  const row = miners.find(m => m.id === el('minerChoice').value);
-  if (!row?.[key]) return;
-  el('cap').value = row[key];
-  el('cap').setCustomValidity('');
-  el('cap').focus();
-}
-el('regularAmount').onclick = () => useAmount('minimum');
-el('starterAmount').onclick = () => useAmount('starter');
-el('cap').oninvalid = () => {
-  if (el('cap').validity.valueMissing) el('cap').setCustomValidity("Enter an amount in FLOP or use one of the miner’s rates below.");
-};
-el('cap').oninput = () => el('cap').setCustomValidity('');
-el('refreshMiners').onclick = () => run(loadMiners);
-const taskTemplates = {
-  explain: ["Explain this in plain language and give one short example.", "How do a wallet address and an agent DID differ on FLOP Testnet?"],
-  plan: ["Give three practical steps and a way to check each result.", "How do I verify that a miner was paid for my task on FLOP Testnet?"],
-  questions: ["Write three short review questions on this topic, followed by a brief answer key.", "Wallet balance, agent stake and network fees on FLOP Testnet."]
-};
-function previewTask() {
-  const [instruction, example] = taskTemplates[el('taskKind').value];
-  const topic = el('taskTopic').value.trim() || example;
-  el('taskPreview').textContent = instruction + '\n\n' + topic;
-  el('useTask').textContent = el('prompt').value.trim() ? "Replace task" : "Use this task";
-}
-el('taskTopic').maxLength = el('prompt').maxLength - Math.max(...Object.values(taskTemplates).map(([text]) => text.length)) - 2;
-el('taskGenerator').ontoggle = previewTask;
-el('taskKind').onchange = el('taskTopic').oninput = el('prompt').oninput = previewTask;
-el('useTask').onclick = () => {
-  previewTask();
-  el('prompt').value = el('taskPreview').textContent;
-  el('taskGenerator').open = false;
-  el('prompt').focus();
-};
 async function get(path) {
   const r = await fetch(path);
   if (!r.ok) throw Error("Could not load local state.");
@@ -104,26 +35,17 @@ async function run(fn) {
     el('notice').textContent = e instanceof TypeError ? "Lost connection to the local app. Reload to check the original order." : e.message;
   } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('main button').forEach(b => b.disabled = false); }
 }
-function review(data, finalize = false) {
-  approval = { data, finalize };
-  el('directory').hidden = true;
-  el('compose').hidden = true;
+function review(data) {
+  approval = data;
   el('approve').hidden = false;
   el('history').hidden = true;
-  el('approvalTitle').textContent = finalize ? "Finalize settlement" : "Review order";
-  el('orderReviewStep').textContent = finalize ? 'Channel settlement' : 'Step 3 of 3';
   const pairs = [["Your wallet", data.address], ["Miner", data.miner], ["Model", data.model]];
-  if (finalize) pairs.push(["Channel", data.channelId], ["Estimated finalization fee", data.finalizeFeeFLOP + ' FLOP']);
-  else pairs.push(["Miner endpoint", data.endpoint], ["Task", data.prompt], ["Session escrow", data.cap + ' FLOP'],
-    ["Estimated opening fee", data.fee + ' FLOP'], ["Maximum opening fee estimate", data.openingFeeLimit + ' FLOP']);
+  pairs.push(["Channel", data.channelId], ["Estimated finalization fee", data.finalizeFeeFLOP + ' FLOP']);
   facts(el('terms'), pairs);
-  el('consent').textContent = finalize ? "The challenge period has ended. A separate transaction can finalize this channel." :
-    "Authorize one request with up to " + (data.maxTokens ?? 128) + " output tokens. Your wallet reserves the escrow while the miner works. Settlement may use the full amount. The SDK may also sign a close or refund with an additional network fee. Keep the local server running.";
   el('fileField').hidden = setup.signer !== 'external';
   el('keyfile').required = setup.signer === 'external';
   el('passField').hidden = setup.signer === 'legacy';
   el('password').required = setup.signer !== 'legacy';
-  el('send').textContent = finalize ? "Sign finalization" : "Sign and place order";
   el('approve').scrollIntoView({ block: 'start' });
 }
 function dismiss() {
@@ -155,17 +77,7 @@ function addNextStep(article, r) {
   }
 }
 function draw() {
-  const pendingOrder = orders.some(r => !terminal(r) || r.running);
-  const history = location.hash === '#history' || pendingOrder;
-  for (const [id, current] of [['historyTab', history], ['newTab', !history]]) {
-    if (current) el(id).setAttribute('aria-current', 'page'); else el(id).removeAttribute('aria-current');
-  }
-  el('historyTab').textContent = 'Order history' + (orders.length ? ' (' + orders.length + ')' : '');
-  el('publicWalletHint').hidden = setup.signer !== 'external';
-  el('connect').hidden = !!setup.address || history;
-  el('directory').hidden = !!approval || history;
-  el('compose').hidden = !setup.address || el('directory').hidden;
-  el('history').hidden = !!approval || !history;
+  el('history').hidden = !!approval;
   el('emptyHistory').hidden = !!orders.length;
   const expanded = new Set([...el('entries').querySelectorAll('details[open]')].map(d => d.dataset.order));
   el('entries').replaceChildren(...orders.map(r => {
@@ -229,14 +141,14 @@ function draw() {
       article.append(check);
       if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
         const finish = node('button', "Review finalization"); finish.className = 'primary';
-        finish.onclick = () => review(r, true); article.append(finish);
+        finish.onclick = () => review(r); article.append(finish);
       }
     }
     return article;
   }));
 }
 async function refresh(id) {
-  orders = (await get('/api/orders')).orders;
+  orders = (await get('/api/orders')).orders.filter(order => order.address === setup.address);
   draw();
   const active = id || orders.find(r => !terminal(r) && r.channelId)?.id;
   if (active) {
@@ -245,29 +157,11 @@ async function refresh(id) {
     draw();
   }
 }
-el('compose').onsubmit = e => {
-  e.preventDefault();
-  run(async () => {
-    el('notice').textContent = "Checking miner, balance and fee…";
-    const choice = el('minerChoice').value;
-    if (!choice) { el('minerChoice').focus(); throw Error("Select a miner or choose manual entry."); }
-    const fields = choice === 'manual' ? ['prompt','miner','endpoint','model','cap'] : ['prompt','cap'];
-    const data = Object.fromEntries(fields.map(k => [k, el(k).value.trim()]));
-    data.maxTokens = Number(el('maxTokens').value);
-    data.cap = data.cap.replace(',', '.');
-    if (choice !== 'manual') data.directoryId = choice;
-    const quote = await action('quote', data);
-    review(quote); el('notice').textContent = "These terms expire in two minutes.";
-  });
-};
 el('cancel').onclick = () => { dismiss(); el('notice').textContent = ''; };
-el('endpoint').addEventListener('change', () => {
-  if (!el('miner').closest('details').open) { el('miner').value = ''; el('model').value = ''; }
-});
 el('approve').onsubmit = e => {
   e.preventDefault();
   run(async () => {
-    const { data, finalize } = approval;
+    const data = approval;
     const file = el('keyfile').files[0];
     let keyfile;
     if (file) {
@@ -277,17 +171,16 @@ el('approve').onsubmit = e => {
     const password = el('password').value;
     el('password').value = '';
     el('notice').textContent = "Processing approval…";
-    await action(finalize ? 'finalize' : 'submit', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
+    await action('finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
     history.replaceState(null, '', '/orders#history');
     dismiss();
-    el('notice').textContent = "Order saved. You can reopen this page.";
+    el('notice').textContent = "Finalization submitted. Check the original channel below.";
     await refresh();
   });
 };
 async function load() {
   setup = await get('/api/setup');
-  await Promise.all([refresh(), loadMiners()]);
-  if (orders[0]) for (const k of ['miner','endpoint','model']) el(k).value = orders[0][k];
+  await refresh();
   el('notice').textContent = '';
 }
 run(load);

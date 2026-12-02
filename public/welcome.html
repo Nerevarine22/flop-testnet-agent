@@ -14,6 +14,7 @@
   <div class="setup-grid"><div class="stage-column">
   <section id="setupPanel" class="panel guide"><div class="step-header"><span class="stage-label" id="stageLabel">Identity</span><progress id="stageProgress" value="1" max="6" aria-label="Current setup step"></progress></div>
     <section id="choose" hidden><h2>Set up your identity</h2>
+      <p>Start with a wallet and DID. Claim 1 test FLOP, use that wallet to pay for a model task, then check whether you can claim 10 FLOP toward the registration stake.</p>
       <div class="identity-options"><button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
       <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button></div>
     </section>
@@ -51,10 +52,20 @@
       <h2 id="fundingTitle"></h2>
       <div class="balance-row"><span>Available balance</span><strong id="fundingSummary"></strong></div>
       <p id="fundingInstruction"></p>
+      <div id="firstSpendGuide" hidden>
+        <ol>
+          <li>In FLOP Chat, select <strong>Testnet → Connect wallet</strong>. Match the address to your receiving wallet below.</li>
+          <li>Choose a ready model and ask a question you need answered. Select wallet payment and review the total including fees before approving.</li>
+          <li>On the reply, select <strong>Check receipt</strong>. Follow the channel to FLOPScan. Once the miner payout is finalized, return here and select <strong>Refresh status</strong>.</li>
+        </ol>
+        <details><summary>My wallet is only in this wizard</summary><p>In <a href="/#backup">Recovery</a>, choose <strong>Download encrypted backup</strong>. In the SubWallet extension choose <strong>Import an account → Import from JSON file</strong> and unlock the file there. Then open FLOP Chat in the browser with that extension. <a href="https://docs.subwallet.app/main/extension-user-guide/account-management/import-accounts/import-from-json-file" target="_blank" rel="noreferrer">SubWallet import guide ↗</a></p></details>
+      </div>
       <a id="fundingAction" class="primary next-action"></a>
       <button id="refreshFunding" class="back">Check balance</button>
 
-      <p id="paymentProof" hidden></p>
+      <p><a id="paymentProof" target="_blank" rel="noreferrer" hidden></a></p>
+      <details id="previousGrantHelp" hidden><summary>The faucet says my last grant still needs a payment</summary>
+        <p>Compare your finalized miner payment with the date of your last grant. If you sent a task after that grant, check its original receipt and wait for settlement. If the payment predates the grant, use that same wallet for your next genuine task in <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a>.</p></details>
       <details id="externalSpend" hidden><summary>Already paid a miner elsewhere?</summary>
         <p>If this wallet paid an independent miner elsewhere, check refill eligibility with the <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">official faucet</a>.</p></details>
       <p id="fundingTarget"></p>
@@ -76,7 +87,7 @@
       <div id="tracking" hidden><button id="check" class="primary">Check confirmation</button>
       <details><summary>Enter a block hash from FLOPScan</summary><label for="block">Finalized block hash</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Check block</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Open FLOPScan ↗</a></div>
       <a class="next-action" href="/agent">View my agent</a>
-      <a class="quiet" href="/orders">Place a model order</a> · <a class="quiet" href="/workspace">Broker console</a></section>
+      <a class="primary next-action" href="/workspace">Open broker requests</a></section>
 
   </section>
   <section id="walletTools" class="guide panel" hidden>
@@ -86,7 +97,7 @@
         <button class="primary">Download address and seed</button></form>
         <button id="download" class="back">Download encrypted backup</button></div>
       <p id="exportStatus" role="status"></p>
-      <section id="agentFaucet"><h2>Claim test FLOP</h2><p>Review the current grant and recipient before signing.</p>
+      <section id="agentFaucet"><h2>Claim test FLOP</h2><p>Review the current grant and recipient before signing. After the first grant, use the <a href="/#funding">funding guide</a> to check this wallet’s miner payments. The faucet checks qualifying spend and the rolling limit before issuing a refill.</p>
         <button id="getFaucet" type="button" class="primary">Request test FLOP</button>
         <button id="faucetSigner" type="button" class="back" hidden>Connect a wallet signer</button>
         <form id="faucetForm" hidden><dl id="faucetTerms"></dl>
