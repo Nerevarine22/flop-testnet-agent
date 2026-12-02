@@ -122,16 +122,19 @@ function routeChanged() {
   run('Opening workspace…', () => load(true));
 }
 window.addEventListener('hashchange', routeChanged);
+function flopUnits(amount) {
+  const [whole, fraction = ''] = amount.split('.');
+  return BigInt(whole + fraction.padEnd(18, '0'));
+}
+function flopText(units) {
+  const digits = units.toString().padStart(19, '0');
+  return (digits.slice(0, -18) + '.' + digits.slice(-18)).replace(/0+$/, '').replace(/\.$/, '');
+}
 function registrationGap(available, target, includesFee) {
   if (!target) return '';
-  const raw = amount => {
-    const [whole, fraction = ''] = amount.split('.');
-    return BigInt(whole + fraction.padEnd(18, '0'));
-  };
-  const gap = raw(target) - raw(available);
+  const gap = flopUnits(target) - flopUnits(available);
   if (gap <= 0n) return "Leave enough FLOP for the registration fee.";
-  const digits = gap.toString().padStart(19, '0');
-  const amount = (digits.slice(0, -18) + '.' + digits.slice(-18)).replace(/0+$/, '').replace(/\.$/, '');
+  const amount = flopText(gap);
   return includesFee ? "Estimated additional balance required: " + amount + ' FLOP.' :
     "Additional balance required: " + amount + " FLOP plus the network fee.";
 }
@@ -140,39 +143,73 @@ async function funding(available, target, includesFee) {
     const response = await fetch(path);
     if (response.ok) return response.json();
   }
-  const [local, indexed] = await Promise.allSettled([read('/api/orders'), read('/api/agent/payments')]);
+  const [local, indexed, rules] = await Promise.allSettled([
+    read('/api/orders'), read('/api/agent/payments'), read('/api/setup/faucet-rules')
+  ]);
+  const policy = rules.value?.address === state.address ? rules.value : null;
+  const grant = policy?.lastGrant;
+  const minimum = policy?.terms?.minimumSpend;
   const orders = local.value?.orders?.filter(r => r.address === state.address);
   const payments = indexed.value?.address === state.address ? indexed.value.spending?.payments : null;
   const localPaid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.blockHash &&
     r.evidence.txHash && r.miner && r.miner !== state.address && Number(r.evidence.minerPaid) > 0);
-  const paid = payments?.find(p => p.miner && p.miner !== state.address && Number(p.amount) > 0) ||
+  const payouts = payments?.filter(p => p.miner && p.miner !== state.address && flopUnits(p.amount) > 0n) ?? [];
+  const afterGrant = payouts.filter(p => grant?.confirmedAt && p.settledAt > grant.confirmedAt);
+  const spent = afterGrant.reduce((sum, p) => sum + flopUnits(p.amount), 0n);
+  const uncertain = payouts.some(p => !p.settledAt ||
+    ((!grant?.submittedAt || p.settledAt >= grant.submittedAt) &&
+      (!grant?.confirmedAt || p.settledAt <= grant.confirmedAt)));
+  const paid = afterGrant[0] || payouts[0] ||
     (localPaid && { amount: localPaid.evidence.minerPaid, txHash: localPaid.evidence.txHash });
   const pending = orders?.some(r => !['paid','failed','rejected','closed'].includes(r.phase));
   const faucet = '#agentFaucet';
+  let showSpendGuide = false;
   let step, title, instruction, label, href;
-  if (paid) {
+  if (policy?.pending || state.faucetClaim?.pending) {
+    step = 1; title = "Check the original faucet claim";
+    instruction = "Your claim is awaiting confirmation. Open the faucet and check the saved claim before continuing.";
+    label = "Check existing claim"; href = faucet;
+  } else if (flopUnits(available) >= flopUnits('10') || (grant?.amount != null && grant.amount === policy?.terms?.refill)) {
+    step = 4; title = "Cover the registration balance";
+    instruction = "Check the shortfall below. Transfer the missing amount to this wallet, then check the balance again to continue registration.";
+    label = "View wallet"; href = '/agent';
+  } else if (minimum && spent > 0n && spent >= flopUnits(minimum)) {
     step = 3; title = "Check your faucet refill";
-    instruction = "This wallet has a finalized miner payment. The faucet checks whether eligible spend followed the previous grant and applies its rolling 24-hour limit. A first claim pays 1 FLOP; an eligible refill pays 10.";
+    instruction = flopText(spent) + " FLOP in finalized miner payouts were indexed after the last grant confirmed here. The minimum is " + minimum +
+      " FLOP. You can now request " + policy.terms.refill + " FLOP. The faucet checks this wallet’s rolling limit and the refill pool.";
     label = "Open faucet"; href = faucet;
+    const claim = state.faucetClaim;
+    if (claim?.status === 'refused' && new Date(claim.nextAt).getTime() > Date.now()) {
+      title = "Wait until the faucet’s retry time";
+      instruction = "Your indexed payments meet the spending minimum. The faucet declined the last claim and advised trying again after " +
+        new Date(claim.nextAt).toLocaleString('en-GB') + ". Keep your remaining balance for registration.";
+    }
   } else if (!orders || pending) {
     step = 2; title = "Check the existing payment";
     instruction = pending ? "Open your order to check settlement. Return here once the network finalizes the payment." :
       "Order history is unavailable. Check your existing order before authorizing another payment.";
     label = "View order history"; href = '/orders#history';
-  } else if (available === '0') {
+  } else if (!grant && !paid && available === '0') {
     step = 1; title = "Fund your wallet";
     instruction = "Your first faucet claim is 1 test FLOP. Check the receiving address, sign the claim and wait for the transfer to finalize. Then return to pay for your first model task.";
     label = "Open faucet"; href = faucet;
   } else {
     step = 2;
-    if (!payments) {
-      title = "Wallet payment history is unavailable";
-      instruction = "Refresh status to check for an existing settlement before paying again. You can also check your original FLOP Chat receipt.";
+    if (!minimum || !payments) {
+      title = "Check the current funding status";
+      instruction = "The live spending rule or payment history is unavailable. Refresh status and check any original FLOP Chat receipt before paying again.";
       label = "View wallet activity"; href = '/agent';
+    } else if (!grant?.confirmedAt || uncertain || (localPaid && !payouts.some(p => p.txHash === localPaid.evidence.txHash))) {
+      title = "Check your last faucet grant";
+      instruction = "This app cannot verify which payouts followed your latest grant. Check the finalized grant and your wallet-paid receipts before another purchase. A wallet balance alone does not establish a starter grant.";
+      label = "Open faucet"; href = faucet;
+      showSpendGuide = true;
     } else {
       title = "Use your starter grant for inference";
-      instruction = "Use the wallet that received the grant. You can do this without a broker API key. If you have already sent a task, check its original receipt before paying again.";
+      instruction = "Indexed since grant confirmation: " + flopText(spent) + " FLOP in finalized miner payouts. The current minimum is " +
+        minimum + " FLOP total. Check any original receipt before paying again. Leave room for network fees.";
       label = "Open FLOP Chat"; href = 'https://chat.flop.network/';
+      showSpendGuide = true;
     }
   }
   el('fundingTitle').textContent = title;
@@ -180,7 +217,10 @@ async function funding(available, target, includesFee) {
   el('fundingAddress').textContent = state.address;
   el('fundingSummary').textContent = available + ' FLOP';
   el('fundingInstruction').textContent = instruction;
-  el('firstSpendGuide').hidden = href !== 'https://chat.flop.network/';
+  el('firstSpendGuide').hidden = !showSpendGuide;
+  el('spendRule').textContent = minimum ? "After your latest faucet grant, pay at least " + minimum +
+    " FLOP in total for genuine inference from independent miners. Several finalized payments can count. Escrow, fees and broker-key charges do not establish this wallet’s miner spend." :
+    "Check the current minimum in the official faucet rules before spending.";
   const link = el('fundingAction');
   link.textContent = label; link.href = href; link.target = href.startsWith('https://') ? '_blank' : '_self'; link.rel = 'noreferrer';
   el('paymentProof').hidden = !paid;
@@ -189,7 +229,7 @@ async function funding(available, target, includesFee) {
     el('paymentProof').textContent = 'View finalized payment of ' + paid.amount + ' FLOP on FLOPScan';
     el('paymentProof').href = 'https://testnet.flopscan.io/transactions/' + encodeURIComponent(paid.txHash);
   }
-  el('externalSpend').hidden = !!paid;
+  el('externalSpend').hidden = step >= 3;
   el('fundingTarget').textContent = "Registration requires 10 FLOP for the stake, a minimum remaining balance and the network fee. " + registrationGap(available, target, includesFee);
   el('refreshFunding').textContent = step === 2 ? "Refresh status" : "Check balance";
 }
@@ -489,11 +529,12 @@ el('getFaucet').onclick = () => faucetAction("Checking faucet availability…", 
   faucetDraft = draft;
   const t = draft.terms;
   rows('faucetTerms', [["Recipient wallet", draft.address], ["First grant", t.first + ' FLOP'],
-    ["Refill after verified spend", t.refill + ' FLOP'], ["Grant cooldown", (t.cooldown / 3600) + " hours"]]);
+    ["Minimum finalized spend since previous grant", t.minimumSpend ? t.minimumSpend + " FLOP total" : "Unverified — check the live faucet rules"],
+    ["Refill after verified spend", t.refill + ' FLOP'], ["Published wallet cooldown", (t.cooldown / 3600) + " hours"]]);
   el('faucetForm').hidden = false; el('getFaucet').hidden = true;
   el('faucetUnlock').hidden = state.signer === 'legacy';
   el('faucetPassword').required = state.signer !== 'legacy';
-  el('faucetStatus').textContent = "The faucet determines eligibility from this wallet’s history.";
+  el('faucetStatus').textContent = "Once your starter spend is finalized and meets the minimum, submit a refill request. The faucet checks your wallet history and reports any wait.";
 });
 el('cancelFaucet').onclick = () => showFaucetClaim(state.faucetClaim);
 el('faucetSigner').onclick = () => { location.hash = 'signer'; };

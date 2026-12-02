@@ -52,7 +52,8 @@ export async function indexedMinerSpending(address, fetchPage = fetch) {
       if (row.status !== 'settled' || event?.event !== 'computeChannel.Settled' ||
           !hash.test(event.extrinsicHash) || !/^\d+$/.test(row.minerPaid)) throw Error('Incomplete settlement evidence');
       total += BigInt(row.minerPaid);
-      payments.push({ channelId: row.channelId, miner: row.miner, amount: formatRaw(row.minerPaid), txHash: event.extrinsicHash });
+      payments.push({ channelId: row.channelId, miner: encodeAddress(decodeAddress(row.miner), 42), amount: formatRaw(row.minerPaid),
+        txHash: event.extrinsicHash, settledAt: Number.isSafeInteger(event.timestamp) ? event.timestamp : null });
     }
     offset += data.length;
     if (!pagination.hasMore && offset === expectedTotal) break;

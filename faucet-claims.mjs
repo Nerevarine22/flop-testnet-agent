@@ -19,7 +19,9 @@ export async function faucetRules() {
       limits.claimService?.genesisHash !== genesis || agent?.claimPath !== '/v1/testnet/agent-claims')
     throw new Refusal("The faucet could not confirm FLOP Testnet.");
   return { open: limits.faucet.status === 'open' && !limits.signingHeld && !limits.stale,
-    status: limits.faucet.status, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds };
+    status: limits.faucet.status, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds,
+    minimumSpend: !limits.stale && agent.rolloverRequiresSpend === true && typeof agent.minimumRefillSpendFlop === 'string' &&
+      /^\d+(\.\d{1,18})?$/.test(agent.minimumRefillSpendFlop) ? agent.minimumRefillSpendFlop : null };
 }
 
 const pending = row => row && ['unknown', 'included', 'accepted'].includes(row.status);
@@ -57,6 +59,10 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     const updated = { ...row, status, txHash: result.txHash, amount: result.amount,
       detail: result.reason || result.error, nextAt: result.nextEligibleAt || result.nextFreeAt ||
         (result.retryAfterSeconds > 0 ? new Date(Date.now() + result.retryAfterSeconds * 1000).toISOString() : undefined) };
+    // The actual transfer was between submission and observation of finality.
+    // Late reconciliation can widen this interval. Never treat the nonce as a timestamp.
+    if (status === 'finalized') updated.lastGrant = { txHash: result.txHash, amount: result.amount,
+      submittedAt: row.submittedAt ?? null, confirmedAt: Date.now() };
     if (!pending(updated)) delete updated.signature;
     save(updated);
     return summary(updated);
@@ -89,7 +95,9 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
       try {
         if (!Buffer.from(pair.publicKey).equals(Buffer.from(decodeAddress(w.address)))) throw new Refusal("The key does not match the wallet address.");
         const signature = pair.sign(Buffer.from(d10AgentClaimMessage(w.address, draft.nonce)));
-        request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'), status: 'unknown' };
+        const lastGrant = row?.lastGrant ?? (row?.status === 'finalized' ? { txHash: row.txHash, amount: row.amount } : null);
+        request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'),
+          status: 'unknown', submittedAt: Date.now(), lastGrant };
       } finally { pair.lock(); }
       save(request);
       return send(request, false);

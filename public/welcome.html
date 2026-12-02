@@ -52,9 +52,10 @@
       <h2 id="fundingTitle"></h2>
       <div class="balance-row"><span>Available balance</span><strong id="fundingSummary"></strong></div>
       <p id="fundingInstruction"></p>
+      <p id="spendRule"></p>
       <div id="firstSpendGuide" hidden>
         <ol>
-          <li>In FLOP Chat, select <strong>Testnet → Connect wallet</strong>. Match the address to your receiving wallet below.</li>
+          <li>After your starter grant is finalized, open <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a> and select <strong>Testnet → Connect wallet</strong>. Match the address to your receiving wallet below.</li>
           <li>Choose a ready model and ask a question you need answered. Select wallet payment and review the total including fees before approving.</li>
           <li>On the reply, select <strong>Check receipt</strong>. Follow the channel to FLOPScan. Once the miner payout is finalized, return here and select <strong>Refresh status</strong>.</li>
         </ol>
@@ -98,6 +99,7 @@
         <button id="download" class="back">Download encrypted backup</button></div>
       <p id="exportStatus" role="status"></p>
       <section id="agentFaucet"><h2>Claim test FLOP</h2><p>Review the current grant and recipient before signing. After the first grant, use the <a href="/#funding">funding guide</a> to check this wallet’s miner payments. The faucet checks qualifying spend and the rolling limit before issuing a refill.</p>
+        <details><summary>Getting your first token in FLOP Chat?</summary><p>Connect the same empty Testnet wallet in <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a>. Chat may offer a verified starter claim. Check the original claim if a transfer is already pending. After the grant finalizes, use wallet payment for your task.</p></details>
         <button id="getFaucet" type="button" class="primary">Request test FLOP</button>
         <button id="faucetSigner" type="button" class="back" hidden>Connect a wallet signer</button>
         <form id="faucetForm" hidden><dl id="faucetTerms"></dl>

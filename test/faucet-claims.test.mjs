@@ -38,9 +38,14 @@ test('a reviewed claim signs once, survives interruption and reconciles only the
   assert.equal((await resumed.check({ nonce })).status, 'included');
   const receipt = await resumed.check({ nonce });
   assert.equal(receipt.status, 'finalized'); assert.equal(receipt.signature, undefined);
+  assert.equal(receipt.lastGrant.txHash, receipt.txHash);
+  assert.ok(receipt.lastGrant.confirmedAt >= receipt.lastGrant.submittedAt);
   assert.equal((await resumed.submit(input)).status, 'finalized');
   assert.equal(calls, 3); assert.equal(signs, 1);
   assert.doesNotMatch(readFileSync(join(dir, 'faucet-claim.json'), 'utf8'), /fixture-password|signature/);
+  const refused = createFaucetClaims(dir, { ...deps, claim: async () => ({ success: false, outcome: 'refused', reason: 'faucet_busy' }) });
+  ({ nonce } = await refused.preview());
+  assert.deepEqual((await refused.submit({ ...input, nonce })).lastGrant, receipt.lastGrant);
 });
 test('changed faucet terms or a different signing key prevent submission', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'flop-faucet-test-'));

@@ -10,7 +10,7 @@ import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mj
 import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
 import { minerDirectory } from './miner-directory.mjs';
-import { createFaucetClaims } from './faucet-claims.mjs';
+import { createFaucetClaims, faucetRules } from './faucet-claims.mjs';
 import { agentSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
@@ -163,6 +163,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/setup') {
       const state = wizardState();
       return json(200, { ...state, faucetClaim: faucetClaims.current(state.address), csrf });
+    }
+    if (req.method === 'GET' && req.url === '/api/setup/faucet-rules') {
+      const { address } = selectedWallet();
+      const claim = faucetClaims.current(address);
+      return json(200, { address, terms: await faucetRules(), pending: !!claim?.pending,
+        lastGrant: claim?.lastGrant ?? (claim?.status === 'finalized' ? { txHash: claim.txHash, amount: claim.amount } : null) });
     }
     if (req.method === 'GET' && req.url === '/api/agent') {
       const { address, did } = selectedWallet();
