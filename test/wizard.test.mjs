@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWizard } from '../wizard.mjs';
@@ -48,7 +48,11 @@ test('encrypted imports match the selected address, preserve its DID and cannot 
       mkdirSync(folder);
       process.chdir(folder);
       if (previewFirst) {
-        const preview = await chooseWallet({ mode: 'existing', address });
+        await assert.rejects(chooseWallet({ mode: 'existing', address }), /Import the matching wallet key/);
+        // Profiles saved by earlier versions can still attach the original signer.
+        mkdirSync('data');
+        writeFileSync('data/wizard-wallet.json', JSON.stringify({ address }));
+        const preview = selectedWallet();
         assert.equal(preview.did, '');
         assert.equal(preview.keyType, undefined);
         attachSigner({ address, keyfile });

@@ -125,14 +125,6 @@ function routeChanged() {
   run('Opening workspace…', () => load(true));
 }
 window.addEventListener('hashchange', routeChanged);
-function flopUnits(amount) {
-  const [whole, fraction = ''] = amount.split('.');
-  return BigInt(whole + fraction.padEnd(18, '0'));
-}
-function flopText(units) {
-  const digits = units.toString().padStart(19, '0');
-  return (digits.slice(0, -18) + '.' + digits.slice(-18)).replace(/0+$/, '').replace(/\.$/, '');
-}
 function registrationGap(available, target, includesFee) {
   if (!target) return '';
   const gap = flopUnits(target) - flopUnits(available);
@@ -142,6 +134,15 @@ function registrationGap(available, target, includesFee) {
     "Additional balance required: " + amount + " FLOP plus the network fee.";
 }
 async function funding(available, target, includesFee) {
+  const claim = state.faucetClaim;
+  if (claim?.pending && claim.txHash) {
+    el('notice').textContent = 'Verifying your saved faucet transfer on Testnet…';
+    try {
+      showFaucetClaim(await action('faucet-finality', { nonce: claim.nonce }));
+    } catch {
+      // Keep the original claim available for a manual check during an outage.
+    }
+  }
   async function read(path) {
     const response = await fetch(path);
     if (response.ok) return response.json();
@@ -156,12 +157,7 @@ async function funding(available, target, includesFee) {
   const payments = indexed.value?.address === state.address ? indexed.value.spending?.payments : null;
   const localPaid = orders?.find(r => r.phase === 'paid' && r.evidence?.payerMatches === true && r.evidence.blockHash &&
     r.evidence.txHash && r.miner && r.miner !== state.address && Number(r.evidence.minerPaid) > 0);
-  const payouts = payments?.filter(p => p.miner && p.miner !== state.address && flopUnits(p.amount) > 0n) ?? [];
-  const afterGrant = payouts.filter(p => grant?.confirmedAt && p.settledAt > grant.confirmedAt);
-  const spent = afterGrant.reduce((sum, p) => sum + flopUnits(p.amount), 0n);
-  const uncertain = payouts.some(p => !p.settledAt ||
-    ((!grant?.submittedAt || p.settledAt >= grant.submittedAt) &&
-      (!grant?.confirmedAt || p.settledAt <= grant.confirmedAt)));
+  const { payouts, afterGrant, spent, uncertain } = fundingProgress(state.address, payments, grant);
   const paid = afterGrant[0] || payouts[0] ||
     (localPaid && { amount: localPaid.evidence.minerPaid, txHash: localPaid.evidence.txHash });
   const pending = orders?.some(r => !['paid','failed','rejected','closed'].includes(r.phase));
@@ -200,7 +196,7 @@ async function funding(available, target, includesFee) {
     step = 2;
     if (!minimum || !payments) {
       title = "Check the current funding status";
-      instruction = "The live spending rule or payment history is unavailable. Refresh status and check any original FLOP Chat receipt before paying again.";
+      instruction = "The live spending rule or payment history is unavailable. Refresh status and check the original payment receipt before paying again.";
       label = "View wallet activity"; href = '/agent';
     } else if (!grant?.confirmedAt || uncertain || (localPaid && !payouts.some(p => p.txHash === localPaid.evidence.txHash))) {
       title = "Check your last faucet grant";
@@ -211,7 +207,7 @@ async function funding(available, target, includesFee) {
       title = "Use your starter grant for inference";
       instruction = "Indexed since grant confirmation: " + flopText(spent) + " FLOP in finalized miner payouts. The current minimum is " +
         minimum + " FLOP total. Check any original receipt before paying again. Leave room for network fees.";
-      label = "Open FLOP Chat"; href = 'https://chat.flop.network/';
+      label = 'Find a miner'; href = '/orders';
       showSpendGuide = true;
     }
   }
@@ -263,8 +259,8 @@ function openImport(derivedAddress = '') {
   const walletOnly = !importingDid && !state.address;
   el('importWallet').reset();
   if (walletOnly) {
-    el('importTitle').textContent = 'Connect your FLOP wallet';
-    el('importHelp').textContent = 'Enter your public SS58 address to check your balance and agent profile. You can add signing access now or later. An Ed25519 signer provides a local DID automatically. Sr25519 wallets can register directly.';
+    el('importTitle').textContent = 'Import your FLOP wallet';
+    el('importHelp').textContent = 'Use your wallet backup or enter the address and matching recovery words or seed. You’ll use your local password to approve payments. Ed25519 and Sr25519 are supported.';
   } else {
     el('importTitle').textContent = importingDid ? "Review the address for your DID" : "Connect your signing key";
     el('importHelp').textContent = importingDid
@@ -277,15 +273,15 @@ function openImport(derivedAddress = '') {
   el('useBackup').hidden = !walletOnly || Boolean(state.did);
   el('address').value = derivedAddress || state.address || '';
   el('address').readOnly = importingDid || Boolean(state.address);
-  el('withPhrase').checked = Boolean(state.address || (importingDid && state.phraseImport));
-  el('importOption').hidden = !state.phraseImport || Boolean(state.address);
+  el('withPhrase').checked = !importingDid || state.phraseImport;
+  el('importOption').hidden = !importingDid || !state.phraseImport;
   togglePhrase();
 }
 function togglePhrase() {
-  const enabled = el('withPhrase').checked;
+  const enabled = !importingDid || el('withPhrase').checked;
   el('phraseFields').hidden = el('phraseFields').disabled = !enabled;
   el('address').required = enabled || !state.did?.startsWith('did:flop:');
-  el('connectWallet').textContent = enabled ? 'Connect wallet' : 'Check wallet and profile';
+  el('connectWallet').textContent = enabled ? 'Import wallet' : 'Preview DID only';
   if (!enabled) clearSecrets();
 }
 function clearSecrets() {
@@ -440,7 +436,7 @@ el('newWallet').onsubmit = e => {
 };
 el('importWallet').onsubmit = e => { e.preventDefault(); run("Connecting your wallet…", async () => {
   const address = el('address').value.trim();
-  if (el('withPhrase').checked) {
+  if (!importingDid || el('withPhrase').checked) {
     let keyfile;
     try { keyfile = await encryptedImport(address); } finally { clearSecrets(); }
     if (state.address) await action('signer', { address, keyfile });
@@ -513,8 +509,9 @@ async function check(block) {
 el('check').onclick = () => run("Checking finalized blocks…", () => check(''));
 el('lookup').onclick = () => run("Checking the block…", () => check(el('block').value.trim()));
 el('resume').onclick = () => run("Reading local settings…", () => load(true));
-let faucetDraft;
-function showFaucetClaim(row) {
+let faucetDraft, finalityTimer;
+function showFaucetClaim(row, attempts = 5) {
+  if (finalityTimer) clearTimeout(finalityTimer);
   state.faucetClaim = row;
   faucetDraft = null;
   el('faucetForm').reset();
@@ -523,12 +520,12 @@ function showFaucetClaim(row) {
   el('faucetSigner').hidden = state.signer !== 'external' || !!row?.pending;
   el('checkFaucet').hidden = !row?.pending;
   el('afterGrant').hidden = row?.status !== 'finalized';
-  el('faucetStatus').classList.toggle('pending-state', row?.status === 'included' || row?.status === 'accepted');
+  el('faucetStatus').classList.remove('pending-state');
   el('faucetTx').hidden = !row?.txHash;
   if (row?.txHash) el('faucetTx').href = 'https://testnet.flopscan.io/transactions/' + encodeURIComponent(row.txHash);
   const status = {
-    finalized: "The faucet reports a finalized transfer. Check your balance.",
-    included: "Transfer included in a block. Awaiting finality.",
+    finalized: "Transfer finalized. Check your balance and continue.",
+    included: "Transfer included in a block. Finality has not been verified yet.",
     accepted: "Claim accepted. Check the transfer status.",
     refused: "The faucet declined this claim.",
     unknown: "Outcome unknown. Check the saved claim."
@@ -537,15 +534,25 @@ function showFaucetClaim(row) {
     row.detail, row.nextAt ? "Next attempt · " + new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
     state.signer === 'external' ? "Connect a signer for this wallet to claim funds." : '';
   el('faucetStatus').textContent = message;
+  if (row?.pending && row.txHash && location.hash === '#agentFaucet' && attempts > 0) {
+    finalityTimer = setTimeout(() => {
+      if (location.hash !== '#agentFaucet' || state.faucetClaim !== row || busy) return;
+      checkSavedTransfer(attempts - 1);
+    }, attempts === 5 ? 250 : 6000);
+  }
 }
 function faucetAction(message, fn) {
   return run(message, async () => {
     el('faucetStatus').textContent = message;
+    el('faucetStatus').classList.add('pending-state');
     try { await fn(); }
     catch (error) {
-      showFaucetClaim(state.faucetClaim);
+      showFaucetClaim(state.faucetClaim, 0);
       el('faucetStatus').textContent = error.message + " Review the terms or check the saved claim.";
-    } finally { el('notice').textContent = ''; }
+    } finally {
+      el('faucetStatus').classList.remove('pending-state');
+      el('notice').textContent = '';
+    }
   });
 }
 el('getFaucet').onclick = () => faucetAction("Checking faucet availability…", async () => {
@@ -573,7 +580,19 @@ el('faucetForm').onsubmit = e => {
     showFaucetClaim(await action('faucet-submit', { address, nonce, password, confirm: true }));
   });
 };
-el('checkFaucet').onclick = () => faucetAction("Checking the saved claim…", async () => {
-  showFaucetClaim(await action('faucet-check', { nonce: state.faucetClaim.nonce }));
-});
+function checkSavedTransfer(attempts) {
+  return faucetAction("Checking the saved transfer against finalized blocks…", async () => {
+    const { nonce } = state.faucetClaim;
+    const row = await action('faucet-finality', { nonce });
+    showFaucetClaim(row, attempts);
+    if (row.pending && attempts === 0)
+      el('faucetStatus').textContent = 'Finality is still unverified. Check the saved transfer again later.';
+  });
+}
+el('checkFaucet').onclick = () => {
+  if (state.faucetClaim.txHash && state.faucetClaim.amount) return checkSavedTransfer(4);
+  return faucetAction("Checking the saved claim…", async () => {
+    showFaucetClaim(await action('faucet-check', { nonce: state.faucetClaim.nonce }));
+  });
+};
 run("Opening the local profile…", () => load(true));

@@ -5,7 +5,7 @@ import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
-const sessionSeconds = 1200;
+import { walletRoutes } from './wallet-offers.mjs';
 const same = computeChannel.sameSessionAccount;
 const hex = bytes => '0x' + Buffer.from(bytes).toString('hex');
 
@@ -74,37 +74,53 @@ async function probe(endpoint) {
 
 function options(order, api, signer) {
   return { api, signer, miner: order.miner, model: order.model, endpoint: order.endpoint, prompt: order.prompt,
-    maxFlop: capRaw(order.cap), maxTokens: order.maxTokens, maxDurationSeconds: sessionSeconds, via: 'force' };
+    maxFlop: capRaw(order.cap), maxTokens: order.maxTokens, via: 'offer', indexerUrl: 'https://mailbox.testnet.flop.network' };
 }
 
-// This hook is called by the SDK before it creates an intent or submits any extrinsic.
 async function terms(api, order, method, args) {
-  if (order.modelHash && hex(args[1]) !== order.modelHash) throw new Refusal("The Testnet model identifier changed. Refresh the list.");
+  const [offer, , root, policy, , escrow] = args;
+  if (!['openChannelWithOffer', 'openChannelWithProfiledOffer'].includes(method) ||
+      !same(offer.miner, order.miner) || hex(offer.model_hash) !== order.modelHash ||
+      hex(offer.enclave_key) !== order.enclave || offer.precision !== order.precision ||
+      hex(policy) !== order.policy || escrow !== capRaw(order.cap) || offer.forward)
+    throw new Refusal('The signed offer differs from the selected route.');
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
-  const [capacity, account, header] = await Promise.all([
-    computeChannel.readMinerCapacity(api, order.miner, head),
-    view.query.system.account(order.address), api.rpc.chain.getHeader(head)
+  const [capacity, account, header, calibration] = await Promise.all([
+    computeChannel.readMinerCapacity(api, order.miner, head), view.query.system.account(order.address),
+    api.rpc.chain.getHeader(head), view.query.hwCalibration.benchmarkBurstCaps(order.miner)
   ]);
+  const height = header.number.toNumber();
+  if (!capacity?.fits || !calibration.isSome ||
+      BigInt(calibration.unwrap().acceptedAt) + BigInt(view.consts.hwCalibration.calibrationLeaseBlocks) <= BigInt(height) ||
+      offer.expiry <= BigInt(height)) throw new Refusal('The selected miner is no longer available.');
   const info = await api.tx.computeChannel[method](...args).paymentInfo(order.address, { nonce: account.nonce });
-  if (!capacity?.fits) throw new Refusal("The miner has no verified spare capacity.");
-  const floor = capacity.rate * BigInt(args[6].max_duration) * BigInt(view.consts.computeChannel.unconsentedReservationTariff);
-  const escrow = capRaw(order.cap);
-  if (escrow < floor || escrow < BigInt(view.consts.computeChannel.basePerTurn))
-    throw new Refusal("The session amount is too low. The minimum for opening and base charges is " +
-      formatRaw(floor > BigInt(view.consts.computeChannel.basePerTurn) ? floor : view.consts.computeChannel.basePerTurn) + ' FLOP.');
   const fee = BigInt(info.partialFee);
   const feeCeiling = fee + (fee + 9n) / 10n;
   const frozen = BigInt(account.data.frozen), keepAlive = BigInt(view.consts.balances.existentialDeposit);
   const available = BigInt(account.data.free) - (frozen > keepAlive ? frozen : keepAlive);
-  if (available < escrow + feeCeiling) throw new Refusal("Insufficient available FLOP for the escrow and opening fee.");
-  return { fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: header.number.toNumber(),
-    identity: [hex(args[1]), hex(args[2]), hex(args[3]), args[4]].join('/') };
+  await computeChannel.fetchSessionInfoEvidence(order.endpoint, {
+    genesisHash: api.genesisHash.toU8a(), account: decodeAddress(order.miner), enclaveKey: offer.enclave_key,
+    modelIdentity: { requestedSlug: order.model, registryModel: order.registryModel, registryVersion: order.registryVersion,
+      modelHash: offer.model_hash, precision: offer.precision, decodePolicyHash: policy, measuredRoot: root,
+      backendModelName: order.backendModelName }
+  }, fetch, AbortSignal.timeout(8000));
+  if (available < escrow + feeCeiling) {
+    const error = new Refusal(`Insufficient available FLOP for ${order.model}. Spendable: ${formatRaw(available > 0n ? available : 0n)} FLOP. Escrow: ${formatRaw(escrow)} FLOP. Estimated opening fee: ${formatRaw(fee)} FLOP (limit with 10% buffer: ${formatRaw(feeCeiling)} FLOP). Fees vary. Check again later. No funds were reserved.`);
+    error.openingFee = fee;
+    throw error;
+  }
+  if (Date.now() >= order.validUntil) throw new Refusal('The wallet route expired. Refresh the quote.');
+  const channelId = hex(computeChannel.channelIdV1(api.genesisHash.toU8a(), decodeAddress(order.address),
+    decodeAddress(order.miner), offer.nonce));
+  return { fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
+    channelId, identity: [hex(root), hex(policy), order.enclave, method, args[8], offer.sla.max_duration,
+      offer.sla.max_turns, offer.sla.reattest_every, offer.min_escrow].join('/') };
 }
 
 export async function previewDirect(order) {
-  await probe(order.endpoint);
   const api = await chain();
+  await probe(order.endpoint);
   const stop = new Error('preview complete');
   let quote;
   try {
@@ -113,7 +129,7 @@ export async function previewDirect(order) {
       throw stop;
     } });
   } catch (e) {
-    if (e !== stop) throw e instanceof Refusal ? e : new Refusal("Testnet could not confirm the miner calibration or a unique model version. Check with the operator.");
+    if (e !== stop) throw e;
   }
   if (!quote) throw Error('No verified quote');
   return quote;
@@ -135,7 +151,11 @@ async function signingChain() {
 }
 
 export async function performDirect(order, pair, save) {
-  if (order.directoryId) await resolveTask(order, order.address);
+  const routes = await walletRoutes(order.address, order.cap, order.miner);
+  const route = routes.find(r => r.miner === order.miner && r.model === order.model &&
+    r.endpoint === order.endpoint && r.enclave === order.enclave && r.modelHash === order.modelHash);
+  if (!route) throw new Refusal("The reviewed miner is no longer available. Find a new offer.");
+  order = { ...order, ...route };
   await probe(order.endpoint);
   const api = await signingChain();
   try {
@@ -144,9 +164,8 @@ export async function performDirect(order, pair, save) {
         const fresh = await terms(api, order, method, args);
         if (Date.now() >= order.expires || fresh.identity !== order.identity || BigInt(fresh.feeRaw) > BigInt(order.feeCeiling))
           throw new Refusal("Terms changed. Request a fresh estimate.");
-        save({ startBlock: fresh.startBlock });
+        save({ startBlock: fresh.startBlock, channelId: fresh.channelId, phase: 'opening' });
       },
-      onPrepared: async ({ channelId }) => save({ channelId, phase: 'opening' }),
       onVerified: async (receipt, claim) => {
         const reply = new TextDecoder().decode(computeChannel.decodeTextTurnOutput(receipt.output));
         save({ phase: 'answered', reply, receiptRoot: hex(claim.finalRoot),
@@ -156,7 +175,6 @@ export async function performDirect(order, pair, save) {
     save({ phase: 'checking', reply: result.reply, settlementTx: result.settleTx,
       challengeEnd: result.settlement.challengeEnd?.toString() || null });
   } catch (e) {
-    // In this one-turn force-open path this specific SDK error wraps only the opening submission.
     if (e.cause?.code === 'TRANSACTION_FINALIZED_FAILED' &&
         e.message.startsWith('open submission outcome unknown') && e.cause.blockHash && e.cause.txHash) {
       save({ phase: 'rejected', block: e.cause.blockHash, failedTx: e.cause.txHash });

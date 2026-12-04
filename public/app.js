@@ -54,7 +54,7 @@ navigation.innerHTML = `<div class="nav-inner">
   <nav id="mainNav" aria-label="Main navigation">
     <a href="/" data-area="setup">Agent setup</a>
     <a href="/agent" data-area="agent">My agent</a>
-    <a href="/workspace" data-area="broker">Broker requests</a>
+    <a href="/orders" data-area="orders">AI Tasks</a>
     <a href="/#agentFaucet" data-area="faucet">Faucet</a>
     <a href="/#backup" data-area="recovery">Recovery</a>
     <a class="explorer" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">FLOPScan</a>
@@ -70,7 +70,7 @@ navigation.addEventListener('keydown', event => {
   }
 });
 function highlightArea() {
-  const area = location.pathname === '/agent' ? 'agent' : location.pathname === '/orders' ? 'orders' : location.pathname === '/workspace' ? 'broker' :
+  const area = location.pathname === '/agent' ? 'agent' : location.pathname === '/orders' ? 'orders' :
     location.hash === '#backup' ? 'recovery' : location.hash === '#agentFaucet' ? 'faucet' : 'setup';
   for (const link of navigation.querySelectorAll('[data-area]')) {
     if (link.dataset.area === area) link.setAttribute('aria-current', 'page');
@@ -80,7 +80,7 @@ function highlightArea() {
 highlightArea();
 window.addEventListener('hashchange', highlightArea);
 
-if (document.getElementById("request-form")) initializeBroker();
+
 
 function initializeBroker() {
   const get = id => document.getElementById(id);
@@ -180,7 +180,7 @@ function initializeBroker() {
       }
       return row;
     });
-    get('history').replaceChildren(...(history.length ? history : [element('p', 'No responses in this session yet.', 'muted')]));
+    get('brokerHistory').replaceChildren(...(history.length ? history : [element('p', 'No responses in this session yet.', 'muted')]));
   }
 
   function readiness() {
@@ -223,7 +223,7 @@ function initializeBroker() {
       status = null;
       get('status').replaceChildren(element('p', 'Connection status unavailable.', 'muted'));
       get('model').replaceChildren(new Option('Catalog unavailable', ''));
-      get('history').replaceChildren(element('p', 'Session history unavailable.', 'muted'));
+      get('brokerHistory').replaceChildren(element('p', 'Session history unavailable.', 'muted'));
       get('count').hidden = true;
     } finally {
       checking = false;

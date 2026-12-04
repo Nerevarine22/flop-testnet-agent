@@ -6,6 +6,30 @@ const phases = {
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
 let setup, approval, orders = [], busy = false;
+const taskExamples = {
+  identity: 'Explain the difference between a wallet address and an agent DID on FLOP Testnet. Give one example of when I would use each.',
+  receipt: 'What should I check on a blockchain explorer to confirm that a miner was paid for my AI task? Explain how to distinguish a payment from a deposit.',
+  budget: 'My wallet has 1 FLOP. Suppose I lock 0.5 FLOP in escrow, pay a 0.08 FLOP opening fee and keep 0.01 FLOP available. Calculate how much remains for other fees and show your math.',
+  finality: 'Explain why a transfer can appear in a block before it is finalized. What should I check before deciding whether to retry?',
+  stake: 'Create a short checklist for staking test tokens to register an agent. Explain how to account for fees and the minimum wallet balance without assuming current rates.',
+  quiz: 'Write three beginner questions about wallet balances, miner payments and staking on FLOP Testnet. Include a short answer key at the end.'
+};
+const example = el('taskExample'), taskPrompt = el('wallet-prompt');
+const drafts = new Map();
+let selectedExample = '';
+example.onchange = () => {
+  drafts.set(selectedExample, taskPrompt.value);
+  selectedExample = example.value;
+  taskPrompt.value = drafts.get(selectedExample) ?? taskExamples[selectedExample] ?? '';
+  el('exampleHint').textContent = selectedExample
+    ? 'Edit the task below. Choose “My own task” to return to your draft.'
+    : 'Choose a starting point or write your own task below.';
+};
+el('pickTask').onclick = () => {
+  const choices = Object.keys(taskExamples).filter(key => key !== selectedExample);
+  example.value = choices[Math.floor(Math.random() * choices.length)];
+  example.onchange();
+};
 function node(tag, text) {
   const n = document.createElement(tag);
   n.textContent = text;
@@ -30,17 +54,28 @@ async function run(fn) {
   if (busy) return;
   busy = true;
   el('notice').classList.add('working');
-  document.querySelectorAll('main button').forEach(b => b.disabled = true);
+  document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = true);
   try { await fn(); } catch (e) {
     el('notice').textContent = e instanceof TypeError ? "Lost connection to the local app. Reload to check the original order." : e.message;
-  } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('main button').forEach(b => b.disabled = false); }
+  } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = false); }
 }
 function review(data) {
   approval = data;
+  const opening = !data.channelId;
+  el('taskForm').hidden = true;
+  el('reviewHeading').textContent = opening ? 'Review wallet payment' : 'Finalize settlement';
+  el('wallet-send').textContent = opening ? 'Sign and send task' : 'Sign finalization';
+  el('reviewHint').textContent = opening
+    ? 'Approve one task for this miner through the FLOP relay. The escrow may be spent in full. Settlement can require additional network fees. A reply alone does not confirm payment.'
+    : 'The challenge period has ended. Review the fee before signing the finalization transaction.';
   el('approve').hidden = false;
   el('history').hidden = true;
   const pairs = [["Your wallet", data.address], ["Miner", data.miner], ["Model", data.model]];
-  pairs.push(["Channel", data.channelId], ["Estimated finalization fee", data.finalizeFeeFLOP + ' FLOP']);
+  if (opening) {
+    pairs.push(['Task', data.prompt], ['Reply limit', data.maxTokens + ' tokens'], ['Escrow', data.cap + ' FLOP'],
+      ['Estimated opening fee', data.fee + ' FLOP'], ['Opening fee limit', data.openingFeeLimit + ' FLOP'],
+      ['Review expires', new Date(data.expires).toLocaleTimeString()]);
+  } else pairs.push(["Channel", data.channelId], ["Estimated finalization fee", data.finalizeFeeFLOP + ' FLOP']);
   facts(el('terms'), pairs);
   el('fileField').hidden = setup.signer !== 'external';
   el('keyfile').required = setup.signer === 'external';
@@ -77,6 +112,7 @@ function addNextStep(article, r) {
   }
 }
 function draw() {
+  el('taskForm').hidden = !!approval || !setup.address || setup.signer === 'external' || orders.some(r => !terminal(r) || r.running);
   el('history').hidden = !!approval;
   el('emptyHistory').hidden = !!orders.length;
   const expanded = new Set([...el('entries').querySelectorAll('details[open]')].map(d => d.dataset.order));
@@ -148,6 +184,7 @@ function draw() {
   }));
 }
 async function refresh(id) {
+  const paidBefore = new Set(orders.filter(r => r.phase === 'paid').map(r => r.id));
   orders = (await get('/api/orders')).orders.filter(order => order.address === setup.address);
   draw();
   const active = id || orders.find(r => !terminal(r) && r.channelId)?.id;
@@ -156,7 +193,18 @@ async function refresh(id) {
     orders = orders.map(r => r.id === row.id ? row : r);
     draw();
   }
+  if (active && orders.some(r => r.phase === 'paid' && !paidBefore.has(r.id))) void showFunding();
 }
+el('taskForm').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    el('notice').textContent = 'Finding available miners and verifying signed offers, capacity and fees…';
+    const data = await action('quote', { prompt: el('wallet-prompt').value, cap: el('wallet-cap').value.trim(),
+      maxTokens: Number(el('maxTokens').value) });
+    el('notice').textContent = 'Signed offer verified. Review the payment before sending.';
+    review(data);
+  });
+};
 el('cancel').onclick = () => { dismiss(); el('notice').textContent = ''; };
 el('approve').onsubmit = e => {
   e.preventDefault();
@@ -171,20 +219,84 @@ el('approve').onsubmit = e => {
     const password = el('password').value;
     el('password').value = '';
     el('notice').textContent = "Processing approval…";
-    await action('finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
+    const opening = !data.channelId;
+    await action(opening ? 'submit' : 'finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
     history.replaceState(null, '', '/orders#history');
     dismiss();
-    el('notice').textContent = "Finalization submitted. Check the original channel below.";
+    el('notice').textContent = opening ? 'Order saved. Follow the payment and reply below.' : "Finalization submitted. Check the original channel below.";
     await refresh();
+    el('history').scrollIntoView({ block: 'start' });
   });
 };
 async function load() {
   setup = await get('/api/setup');
+  void showFunding();
   await refresh();
-  el('notice').textContent = '';
+  if (location.hash === '#history') el('history').scrollIntoView({ block: 'start' });
+  el('notice').textContent = !setup.address ? 'Connect a wallet in Agent setup first.' :
+    setup.signer === 'external' ? 'Connect a signing key in Agent setup to pay for a task.' : '';
 }
-run(load);
-window.addEventListener('hashchange', () => { if (setup) dismiss(); });
+async function showFunding() {
+  const text = el('progressText'), meter = el('refillMeter'), hint = el('progressHint');
+  meter.hidden = true;
+  if (!setup.address) {
+    text.textContent = 'Connect a wallet in Agent setup to see progress.';
+    el('fundingLink').href = '/';
+    el('fundingLink').textContent = 'Open Agent setup →';
+    return;
+  }
+  try {
+    const [policy, indexed] = await Promise.all([get('/api/setup/faucet-rules'), get('/api/agent/payments')]);
+    const minimum = policy.terms?.minimumSpend;
+    if (policy.address !== setup.address || indexed.address !== setup.address ||
+        !Array.isArray(indexed.spending?.payments) || !minimum || flopUnits(minimum) <= 0n) throw Error();
+    const grant = policy.lastGrant;
+    if (policy.pending || !grant?.confirmedAt) {
+      text.textContent = policy.pending ? 'Waiting for grant confirmation.' : 'Check your last grant in Funding.';
+      return;
+    }
+    const { spent, uncertain } = fundingProgress(setup.address, indexed.spending.payments, grant);
+    const target = flopUnits(minimum);
+    if (uncertain && spent < target) throw Error();
+    text.textContent = flopText(spent) + ' / ' + minimum + ' FLOP';
+    meter.value = Math.min(100, Number(spent * 10000n / target) / 100);
+    meter.hidden = false;
+    hint.textContent = spent >= target
+      ? 'Spending minimum reached. The faucet checks your eligibility and available funds.'
+      : 'Finalized miner payments since your last grant count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and fees are excluded.';
+  } catch {
+    text.textContent = 'Progress unavailable';
+    hint.textContent = 'Check your grant and previous payments in Funding before spending again.';
+  }
+}
+
+const walletIntro = el('taskIntro').textContent;
+let brokerLoaded = false, walletLoaded = false;
+function showMode() {
+  const advanced = location.hash === '#broker';
+  el('walletPanel').hidden = advanced;
+  el('brokerPanel').hidden = !advanced;
+  el('taskMode').textContent = advanced ? '← Wallet payment' : 'Advanced';
+  el('taskMode').href = advanced ? '#wallet' : '#broker';
+  el('taskMode').setAttribute('aria-expanded', String(advanced));
+  el('taskIntro').textContent = advanced
+    ? 'Advanced · Broker API uses your key’s allowance. These requests do not count toward a faucet refill.'
+    : walletIntro;
+  if (advanced) {
+    if (approval && !busy) dismiss();
+    if (!brokerLoaded) { brokerLoaded = true; initializeBroker(); }
+  } else {
+    if (!walletLoaded) { walletLoaded = true; run(load); }
+    else if (setup) void showFunding();
+    if (location.hash === '#history' && setup) {
+      if (approval) dismiss();
+      el('history').scrollIntoView({ block: 'start' });
+    }
+  }
+}
+if (location.pathname === '/workspace') history.replaceState(null, '', '/orders#broker');
+window.addEventListener('hashchange', showMode);
+showMode();
 setInterval(() => {
   if (!document.hidden && !busy && !approval && setup && orders.some(r => !terminal(r))) run(() => refresh());
 }, 10000);

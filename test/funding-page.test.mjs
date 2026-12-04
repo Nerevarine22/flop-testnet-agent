@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const script = readFileSync(new URL('../public/welcome.js', import.meta.url), 'utf8');
+const script = readFileSync(new URL('../public/funding-progress.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/welcome.js', import.meta.url), 'utf8');
 const payment = { miner: 'independent-miner', amount: '0.25', settledAt: 301, txHash: '0x' + 'a'.repeat(64) };
 const confirmed = { submittedAt: 100, confirmedAt: 200 };
 
@@ -36,10 +36,10 @@ async function openFunding({ balance = '1', orders = [], payments = [], indexedW
     title: element('fundingTitle').textContent, profile: element('profile') };
 }
 
-test('a new wallet goes from the starter faucet to wallet-paid Chat without a broker key', async () => {
+test('a new wallet goes from the starter faucet to local wallet tasks without a broker key', async () => {
   assert.equal((await openFunding({ balance: '0', lastGrant: null })).link, '#agentFaucet');
   const funded = await openFunding();
-  assert.equal(funded.link, 'https://chat.flop.network/');
+  assert.equal(funded.link, '/orders');
   assert.equal(funded.guide.hidden, false);
 });
 
@@ -52,7 +52,7 @@ test('finalized independent payouts after grant confirmation add up to the exact
   assert.equal((await openFunding({ payments: [{ ...payment, amount: '0' }] })).proof.hidden, true);
   for (const row of [payment, { ...payment, amount: '0.499999999999999999' },
     { ...payment, amount: '1', settledAt: 99 }, { ...payment, amount: '1', miner: 'wallet' }]) {
-    assert.equal((await openFunding({ payments: [row] })).link, 'https://chat.flop.network/');
+    assert.equal((await openFunding({ payments: [row] })).link, '/orders');
   }
   assert.equal((await openFunding({ payments: [payment], minimumSpend: '0.25' })).title, 'Check your faucet refill');
 });

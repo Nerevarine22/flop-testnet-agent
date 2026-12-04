@@ -37,7 +37,7 @@ async function reportDashboard() {
   else if (!s.chainVerified || s.profiles === null) next = 'Resolve the Testnet lookup before signing.';
   else if (!s.profiles.length) next = 'Open http://127.0.0.1:4173/#funding to check your starter grant, wallet payment and available stake.';
   else if (s.pending) next = 'Check the saved receipt in the journal.';
-  else if (!s.allowance) next = 'Open Broker requests for the active profile and connect a key issued by your Testnet broker.';
+  else if (!s.allowance) next = 'Open AI Tasks → Advanced → Broker API for the active profile and connect a key issued by your Testnet broker.';
   else if (!Number(s.limit) || !s.models.length) next = 'Review the budget and model availability before inference.';
   else next = 'Open the dashboard and preview a genuine task within your budget.';
   console.log('Next step:', next);

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { claimTestnetAgentFunds, d10AgentClaimMessage } from '@flop-labs/sdk';
 import { decodeAddress } from '@polkadot/util-crypto';
-import { genesis, profile } from './chain.mjs';
+import { chain, formatRaw, genesis, profile } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
 
@@ -19,14 +19,46 @@ export async function faucetRules() {
       limits.claimService?.genesisHash !== genesis || agent?.claimPath !== '/v1/testnet/agent-claims')
     throw new Refusal("The faucet could not confirm FLOP Testnet.");
   return { open: limits.faucet.status === 'open' && !limits.signingHeld && !limits.stale,
-    status: limits.faucet.status, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds,
+    status: limits.faucet.status, signer: limits.faucet.signer, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds,
     minimumSpend: !limits.stale && agent.rolloverRequiresSpend === true && typeof agent.minimumRefillSpendFlop === 'string' &&
       /^\d+(\.\d{1,18})?$/.test(agent.minimumRefillSpendFlop) ? agent.minimumRefillSpendFlop : null };
 }
 
+// FLOPScan locates the block. Only the canonical chain can confirm a payout in a batch.
+export async function finalizedGrant({ txHash, address, amount }, signer, connect = chain, lookup = fetch) {
+  const hash = /^0x[0-9a-f]{64}$/i;
+  if (!signer || !hash.test(txHash) || !(Number(amount) > 0)) return null;
+  const response = await lookup('https://testnet.flopscan.io/api/transactions/' + txHash,
+    { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Refusal('FLOPScan is unavailable. Check this transfer again later.');
+  const indexed = await response.json();
+  if (indexed.hash !== txHash || !hash.test(indexed.blockHash)) return null;
+  const api = await connect();
+  const rpc = api.rpc.chain;
+  const blockHash = indexed.blockHash;
+  const header = await rpc.getHeader(blockHash);
+  const head = await rpc.getHeader(await rpc.getFinalizedHead());
+  if (header.number.toNumber() > head.number.toNumber() || !(await rpc.getBlockHash(header.number)).eq(blockHash)) return null;
+  const { block } = await rpc.getBlock(blockHash);
+  const index = block.extrinsics.findIndex(tx => tx.hash.toHex() === txHash);
+  if (index < 0) return null;
+  const view = await api.at(blockHash);
+  const events = (await view.query.system.events())
+    .filter(({ phase }) => phase.isApplyExtrinsic && phase.asApplyExtrinsic.eq(index))
+    .map(({ event }) => event);
+  const from = api.registry.createType('AccountId', signer);
+  const to = api.registry.createType('AccountId', address);
+  const transfers = events.filter(e => e.section === 'balances' && e.method === 'Transfer' &&
+    e.data[0].eq(from) && e.data[1].eq(to) && formatRaw(e.data[2]) === String(amount));
+  if (transfers.length !== 1 || !events.some(e => e.section === 'system' && e.method === 'ExtrinsicSuccess')) return null;
+  const confirmedAt = (await view.query.timestamp.now()).toNumber();
+  return { blockHash, confirmedAt };
+}
+
 const pending = row => row && ['unknown', 'included', 'accepted'].includes(row.status);
 export function createFaucetClaims(directory, { wallet = selectedWallet, unlock = signingPair,
-  rules = faucetRules, claim = claimTestnetAgentFunds } = {}) {
+  rules = faucetRules, claim = claimTestnetAgentFunds, verify = finalizedGrant } = {}) {
   const file = join(directory, 'faucet-claim.json');
   let approval;
   function record(address) {
@@ -97,10 +129,29 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
         const signature = pair.sign(Buffer.from(d10AgentClaimMessage(w.address, draft.nonce)));
         const lastGrant = row?.lastGrant ?? (row?.status === 'finalized' ? { txHash: row.txHash, amount: row.amount } : null);
         request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'),
-          status: 'unknown', submittedAt: Date.now(), lastGrant };
+          status: 'unknown', submittedAt: Date.now(), faucetSigner: current.signer, lastGrant };
       } finally { pair.lock(); }
       save(request);
       return send(request, false);
+    },
+    async finality(input) {
+      const row = record(wallet().address);
+      if (!row || row.nonce !== input.nonce) throw new Refusal('Refresh the saved claim.');
+      if (!pending(row) || !row.txHash) return summary(row);
+      const signer = row.faucetSigner || (await rules()).signer;
+      const evidence = await verify(summary(row), signer);
+      const current = record(wallet().address);
+      if (!current || current.nonce !== row.nonce || current.txHash !== row.txHash)
+        throw new Refusal('The saved claim changed. Refresh the page.');
+      if (!evidence || !pending(current)) return summary(current);
+      const updated = { ...summary(current), status: 'finalized', lastGrant: {
+        txHash: current.txHash, amount: current.amount, submittedAt: current.submittedAt ?? null, ...evidence
+      } };
+      delete updated.pending;
+      delete updated.detail;
+      delete updated.nextAt;
+      save(updated);
+      return summary(updated);
     },
     async check(input) {
       const row = record(wallet().address);

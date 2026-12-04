@@ -5,6 +5,7 @@
   <title>Agent setup · FLOP Testnet</title>
   <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
   <script src="/app.js" defer></script>
+  <script src="/funding-progress.js" defer></script>
   <script src="/welcome.js" defer></script>
 </head>
 <body>
@@ -17,7 +18,7 @@
       <p>Choose how to start. We’ll check your wallet balance and look for an existing agent before registration.</p>
       <div class="identity-options"><button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
       <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button>
-      <button class="choice" id="fromWallet">I already have a FLOP wallet<span>Start with your public address. No DID required.</span></button></div>
+      <button class="choice" id="fromWallet">I already have a FLOP wallet<span>Import your signing key or encrypted backup. No DID required.</span></button></div>
     </section>
     <form id="newWallet" hidden><h2>Protect your new wallet</h2><p>Choose a password to encrypt the wallet on this device. Keep it somewhere safe for signing and recovery.</p>
       <label for="pass">New password</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
@@ -56,18 +57,17 @@
       <p id="spendRule"></p>
       <div id="firstSpendGuide" hidden>
         <ol>
-          <li>After your starter grant is finalized, open <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a> and select <strong>Testnet → Connect wallet</strong>. Match the address to your receiving wallet below.</li>
-          <li>Choose a ready model and ask a question you need answered. Select wallet payment and review the total including fees before approving.</li>
-          <li>On the reply, select <strong>Check receipt</strong>. Follow the channel to FLOPScan. Once the miner payout is finalized, return here and select <strong>Refresh status</strong>.</li>
+          <li>Open <a href="/orders">AI Tasks</a> and describe your task. Set the amount you can lock for this session.</li>
+          <li>Select <strong>Find a miner and review cost</strong>. The app checks signed offers automatically. Review the miner, model, escrow and fees before signing locally.</li>
+          <li>Follow <a href="/orders#history">Order history</a> until the miner payment is finalized. Return here and refresh your funding status.</li>
         </ol>
-        <details><summary>My wallet is only in this wizard</summary><p>In <a href="/#backup">Recovery</a>, choose <strong>Download encrypted backup</strong>. In the SubWallet extension choose <strong>Import an account → Import from JSON file</strong> and unlock the file there. Then open FLOP Chat in the browser with that extension. <a href="https://docs.subwallet.app/main/extension-user-guide/account-management/import-accounts/import-from-json-file" target="_blank" rel="noreferrer">SubWallet import guide ↗</a></p></details>
       </div>
       <a id="fundingAction" class="primary next-action"></a>
       <button id="refreshFunding" class="back">Check balance</button>
 
       <p><a id="paymentProof" target="_blank" rel="noreferrer" hidden></a></p>
       <details id="previousGrantHelp" hidden><summary>The faucet says my last grant still needs a payment</summary>
-        <p>Compare your finalized miner payment with the date of your last grant. If you sent a task after that grant, check its original receipt and wait for settlement. If the payment predates the grant, use that same wallet for your next genuine task in <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a>.</p></details>
+        <p>Compare your finalized miner payment with the date of your last grant. If you sent a task after that grant, check its original receipt and wait for settlement. If the payment predates the grant, use that same wallet for your next genuine task in <a href="/orders">AI Tasks</a>.</p></details>
       <details id="externalSpend" hidden><summary>Already paid a miner elsewhere?</summary>
         <p>If this wallet paid an independent miner elsewhere, check refill eligibility with the <a href="https://faucet.flop.network/" target="_blank" rel="noreferrer">official faucet</a>.</p></details>
       <p id="fundingTarget"></p>
@@ -89,7 +89,7 @@
       <div id="tracking" hidden><button id="check" class="primary">Check confirmation</button>
       <details><summary>Enter a block hash from FLOPScan</summary><label for="block">Finalized block hash</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Check block</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Open FLOPScan ↗</a></div>
       <a class="next-action" href="/agent">View my agent</a>
-      <a class="primary next-action" href="/workspace">Open broker requests</a></section>
+      <a class="primary next-action" href="/orders">Open AI Tasks</a></section>
     <button id="addSigner" class="back" hidden>Connect a signing key</button>
 
   </section>

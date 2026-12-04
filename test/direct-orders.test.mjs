@@ -16,7 +16,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(t, overrides = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'flop-direct-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const deps = { wallet: () => ({ address }), unlock: async () => ({ publicKey: key, lock() {} }),
+  const deps = { selectOffer: async (input, payer, preview) => {
+    const task = directInput(input, payer);
+    return { task, details: await preview(task) };
+  }, wallet: () => ({ address }), unlock: async () => ({ publicKey: key, lock() {} }),
     preview: async () => ({ fee: '0.0001', feeCeiling: '110000000000000', startBlock: 45 }),
     inspect: async () => ({}), ...overrides };
   return { orders: createOrders(directory, deps), directory, deps };

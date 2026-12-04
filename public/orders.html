@@ -2,26 +2,117 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Model orders · FLOP Testnet</title>
+  <title>AI Tasks · FLOP Testnet</title>
   <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/welcome.css">
   <script src="/app.js" defer></script>
+  <script src="/funding-progress.js" defer></script>
   <script src="/orders.js" defer></script>
 </head>
 <body>
 <header id="siteNav" class="site-nav"></header>
 <main class="onboard">
-<header class="hero"><div class="intro"><h1 id="pageTitle">Wallet order history</h1><p>Check payments and recover replies from earlier wallet orders.</p></div></header>
-<a class="quiet" href="/workspace">New broker request</a>
+<header class="hero task-header">
+  <div class="intro"><h1 id="pageTitle">AI Tasks</h1>
+    <p id="taskIntro">Pay from your Testnet wallet. We’ll find a miner and verify the offer before you sign.</p>
+  </div>
+  <a id="taskMode" href="#broker" aria-controls="brokerPanel" aria-expanded="false">Advanced</a>
+</header>
+<section id="walletPanel" aria-label="Wallet payment">
+<div class="task-layout">
+<div>
+<form class="guide panel" id="taskForm" hidden>
+  <h2>What do you need help with?</h2>
+  <label for="taskExample">Start with an example</label>
+  <div class="task-examples">
+    <select id="taskExample">
+      <option value="">My own task</option>
+      <option value="identity">Wallet address vs. agent DID</option>
+      <option value="receipt">Check a miner payment</option>
+      <option value="budget">Estimate a session budget</option>
+      <option value="finality">Understand transaction finality</option>
+      <option value="stake">Prepare for staking</option>
+      <option value="quiz">Test my Testnet knowledge</option>
+    </select>
+    <button type="button" class="back" id="pickTask">Pick for me</button>
+  </div>
+  <small id="exampleHint" role="status">Choose a starting point or write your own task below.</small>
+  <label for="wallet-prompt">Your task</label>
+  <textarea id="wallet-prompt" rows="5" maxlength="8000" placeholder="Describe your task or ask a question…" required></textarea>
+  <label for="wallet-cap">Session escrow, FLOP</label>
+  <input id="wallet-cap" inputmode="decimal" required placeholder="Enter a limit">
+  <small>The network locks this amount. The full escrow may be spent. Keep enough for opening and settlement fees.</small>
+  <label for="maxTokens">Maximum reply length</label>
+  <select id="maxTokens"><option>128</option><option selected>512</option><option>1024</option><option>2048</option></select>
+  <p>Discovery is free. Your task stays local until you approve sending it through the FLOP Chat relay.</p>
+  <button class="primary">Find a miner and review cost</button>
+
+</form>
 <p id="notice" role="status">Loading wallet orders…</p>
   <form class="guide panel" id="approve" hidden>
-    <h2>Finalize settlement</h2>
+    <h2 id="reviewHeading">Finalize settlement</h2>
     <dl id="terms"></dl>
-    <p>The challenge period has ended. Review the fee before signing the finalization transaction.</p>
+    <p id="reviewHint"></p>
     <label id="fileField" hidden>Encrypted wallet JSON<input id="keyfile" type="file" accept=".json,application/json"></label>
     <label id="passField">Wallet password<input id="password" type="password" autocomplete="off"></label>
     <small>Signing happens on this computer. The form clears your password after submission.</small>
-    <button class="primary" id="send">Sign finalization</button><button type="button" class="back" id="cancel">Back</button>
+    <button class="primary" id="wallet-send">Sign finalization</button><button type="button" class="back" id="cancel">Back</button>
   </form>
-  <section class="guide panel" id="history" hidden><h2>Order history</h2><p id="emptyHistory" hidden>No orders for this wallet yet. <a href="/workspace">Open the broker console</a> to run a task.</p><div id="entries"></div></section>
+</div>
+<aside class="panel guide task-funding">
+  <h2>Faucet progress</h2>
+  <p id="progressText" role="status">Checking finalized miner payments…</p>
+  <progress id="refillMeter" aria-label="Finalized spending toward refill" max="100" hidden></progress>
+  <p id="progressHint">Only finalized miner payments from this wallet after its latest grant count.</p>
+  <a href="/#funding" id="fundingLink">View funding steps →</a>
+</aside>
+</div>
+  <section class="guide panel" id="history" hidden><h2>Order history</h2><p id="emptyHistory" hidden>No orders for this wallet yet.</p><div id="entries"></div></section>
+</section>
+<section class="broker" id="brokerPanel" aria-label="Broker API" hidden>
+    <div class="workspace">
+      <section class="panel composer">
+        <div class="panel-head"><span aria-hidden="true" class="icon prompt-icon">›_</span><h2>Broker API</h2></div>
+        <form id="request-form">
+          <label for="model">Model</label>
+          <select id="model" disabled><option>Checking model catalog…</option></select>
+          <details id="taskGenerator">
+            <summary>Start with a task template</summary>
+            <label for="taskKind">Task type</label>
+            <select id="taskKind">
+              <option value="explain">Plain-language explanation</option>
+              <option value="plan">Step-by-step plan</option>
+              <option value="questions">Review questions</option>
+            </select>
+            <label for="taskTopic">Topic or notes (optional)</label>
+            <textarea id="taskTopic" rows="2" placeholder="e.g. Verify a miner payment"></textarea>
+            <small>Leave the topic blank to use a FLOP Testnet example.</small>
+            <p id="taskPreview"></p>
+            <button type="button" class="back" id="useTask">Use this task</button>
+          </details>
+          <label for="prompt">Prompt</label>
+          <textarea id="prompt" maxlength="8000" placeholder="Describe the task you want the model to work on."></textarea>
+          <label for="cap">Maximum FLOP per request</label>
+          <input id="cap" inputmode="decimal" placeholder="Enter your limit">
+          <button id="preview" type="button" disabled>Preview model &amp; cost</button>
+          <p class="footnote" id="quote" role="status">Preview sends your prompt for model discovery or a cost estimate.</p>
+          <label class="confirm"><input id="confirm" type="checkbox"><span>Authorize this single request<small>Up to 128 output tokens. Gateway charges may apply.</small></span></label>
+          <div class="actions"><button id="send" type="submit" disabled>Send request</button><span id="hint" role="status">Checking connection…</span></div>
+        </form>
+        <section class="response" id="response" hidden><h3>Response</h3><pre id="output" aria-live="polite"></pre></section>
+      </section>
+      <aside class="panel connection">
+        <div class="panel-head"><span aria-hidden="true" class="icon net-icon">⌁</span><h2>Connection</h2><button id="refresh" type="button">Refresh</button></div>
+        <div id="status" aria-live="polite"><p class="muted">Checking public services…</p></div>
+        <p id="connectBroker" hidden>Ask your Testnet broker for a key and its issuing HTTPS origin. From the repository, run <code>npm run connect -- --profile "PROFILE_DIRECTORY"</code>. Replace PROFILE_DIRECTORY with <code id="profileDirectory"></code>. Set a spending limit and restart the server with this profile.</p>
+        <a href="/orders#history">Wallet order history</a>
+        <p><a href="/#backup">Wallet recovery file</a> · <a href="/#agentFaucet">Agent faucet</a></p>
+      </aside>
+    </div>
+    <section class="panel journal">
+      <div class="panel-head"><span aria-hidden="true" class="icon log-icon">≡</span><h2>Request journal</h2><span class="count" id="count" hidden></span></div>
+      <div id="brokerHistory"><p class="muted">Loading session history…</p></div>
+      <p class="footnote">Verify settlement and vouchers in the <a href="https://testnet.flopscan.io/">Testnet explorer ↗</a>.</p>
+    </section>
+</section>
 </main>
 </body></html>

@@ -81,6 +81,11 @@ async function action(path, data) {
   if (path === '/api/setup/faucet-preview') return faucetClaims.preview();
   if (path === '/api/setup/faucet-submit') return faucetClaims.submit(data);
   if (path === '/api/setup/faucet-check') return faucetClaims.check(data);
+  if (path === '/api/setup/faucet-finality') return faucetClaims.finality(data);
+  if (['/api/orders/quote', '/api/orders/submit'].includes(path) && wizardState().signer === 'external')
+    throw new Refusal('Connect a signing key in Agent setup first.');
+  if (path === '/api/orders/quote') return orders.quote(data);
+  if (path === '/api/orders/submit') return orders.submit(data);
   if (path === '/api/orders/check') return orders.check(data.id);
   if (path === '/api/orders/finalize') return orders.finish(data);
   if (path.startsWith('/api/setup/')) {
@@ -134,7 +139,8 @@ async function action(path, data) {
   }
 }
 
-const files = { '/': ['welcome.html','text/html'], '/workspace': ['index.html','text/html'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+const files = { '/': ['welcome.html','text/html'], '/funding-progress.js': ['funding-progress.js','text/javascript'], '/welcome.js': ['welcome.js','text/javascript'], '/welcome.css': ['welcome.css','text/css'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+files['/workspace'] = ['orders.html', 'text/html'];
 files['/orders'] = ['orders.html', 'text/html'];
 files['/orders.js'] = ['orders.js', 'text/javascript'];
 files['/agent'] = ['agent.html', 'text/html'];
@@ -142,7 +148,7 @@ files['/agent.js'] = ['agent.js', 'text/javascript'];
 for (const lib of ['util','util-crypto','keyring']) {
   files['/wallet-lib/' + lib + '.js'] = ['../node_modules/@polkadot/' + lib + '/bundle-polkadot-' + lib + '.js', 'text/javascript'];
 }
-const orderActions = ['/api/orders/check','/api/orders/finalize'];
+const orderActions = ['/api/orders/quote','/api/orders/submit','/api/orders/check','/api/orders/finalize'];
 const server = http.createServer(async (req, res) => {
   function json(code, value) {
     res.writeHead(code, { 'Content-Type': 'application/json' });
@@ -187,7 +193,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
-    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check','/api/setup/faucet-preview','/api/setup/faucet-submit','/api/setup/faucet-check'].includes(req.url)) return json(404, { error: 'Not found' });
+    if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check','/api/setup/faucet-preview','/api/setup/faucet-submit','/api/setup/faucet-check','/api/setup/faucet-finality'].includes(req.url)) return json(404, { error: 'Not found' });
     if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-csrf-token'] !== csrf)
       return json(403, { error: 'Invalid local request' });
     req.setEncoding('utf8');

@@ -60,6 +60,7 @@ export async function chooseWallet(input) {
   } else if (input.mode === 'existing') {
     let address = String(input.address || '').trim();
     const did = current.did || String(input.did || '').trim();
+    if (!did && !input.keyfile) throw new Refusal('Import the matching wallet key or an encrypted wallet backup.');
     if (did.startsWith('did:flop:')) {
       if (!/^did:flop:[a-zA-Z0-9:._-]{1,220}$/.test(did)) throw new Refusal("Check the DID format.");
       const api = await chain();

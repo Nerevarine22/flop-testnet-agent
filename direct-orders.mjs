@@ -5,11 +5,12 @@ import { computeChannel } from '@flop-labs/sdk';
 import { formatRaw, verifyPayment } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
-import { checkDirect, resolveTask, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
+import { checkDirect, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
+import { findWalletOffer } from './wallet-offers.mjs';
 
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
 export function createOrders(directory, {
-  wallet = selectedWallet, unlock = signingPair, preview = previewDirect, perform = performDirect,
+  selectOffer = findWalletOffer, wallet = selectedWallet, unlock = signingPair, preview = previewDirect, perform = performDirect,
   inspect = checkDirect, finalize = finalizeDirect, verify = verifyPayment
 } = {}) {
   const file = join(directory, 'direct-orders.json');
@@ -70,13 +71,13 @@ export function createOrders(directory, {
     async quote(input) {
       const address = wallet().address;
       if (!address) throw new Refusal("Connect a wallet in Agent setup first.");
-      const task = await resolveTask(input, address);
-      const details = await preview(task);
+      const quote = await selectOffer(input, address, preview);
+      const { details } = quote;
       for (const [id, q] of drafts) if (q.expires < Date.now()) drafts.delete(id);
       if (drafts.size >= 30) drafts.delete(drafts.keys().next().value);
-      const id = randomUUID(), expires = Date.now() + 120000;
-      drafts.set(id, { ...task, ...details, id, expires });
-      return { ...task, id, expires, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling) };
+      const id = randomUUID(), expires = Math.min(quote.task.validUntil ?? Infinity, Date.now() + 120000);
+      drafts.set(id, { ...quote.task, ...details, id, expires });
+      return { ...quote.task, id, expires, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling) };
     },
     async submit(input) {
       const w = wallet();

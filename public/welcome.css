@@ -140,3 +140,18 @@ button:disabled { opacity: .65; }
   .guide dl { grid-template-columns: minmax(0,1fr); gap: 2px; }
   .guide dd { margin-bottom: 8px; }
 }
+
+.task-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+#taskMode { padding: 8px 14px; border-radius: 5px; border: 1px solid var(--line); color: var(--blue); font-weight: 600; }
+#taskMode:hover { background: var(--tint); }
+.task-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 18px; align-items: start; margin-bottom: 18px; }
+.task-layout > div { min-width: 0; }
+.task-examples { display: flex; align-items: stretch; gap: 10px; margin-bottom: 6px; }
+.task-examples select { min-width: 0; margin: 0; flex: 1; }
+.task-examples #pickTask { margin: 0; }
+@media (max-width: 480px) { .task-examples { flex-direction: column; } }
+#progressText { font: 600 1.1rem/1.4 var(--mono); color: var(--ink); }
+#progressHint, #taskForm p { font-size: .9rem; color: var(--muted); }
+#refillMeter { display: block; width: 100%; height: 8px; accent-color: var(--cyan); }
+#brokerHistory { background: var(--inset); border-radius: 6px; padding: 14px; }
+@media (max-width: 800px) { .task-layout { grid-template-columns: 1fr; } }
