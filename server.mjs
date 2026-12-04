@@ -9,6 +9,7 @@ import { profilesAt } from './registration.mjs';
 import { capRaw, openJournal, quoteTask, reconcile, Refusal } from './gateway.mjs';
 import { identity } from './identity.mjs';
 import { createOrders } from './direct-orders.mjs';
+import { feeSnapshot } from './direct-network.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 import { createFaucetClaims, faucetRules } from './faucet-claims.mjs';
 import { agentSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
@@ -190,6 +191,8 @@ const server = http.createServer(async (req, res) => {
       if (!address) return json(409, { error: 'Connect a wallet in Agent setup.' });
       return json(200, { address, spending: await indexedMinerSpending(address) });
     }
+    if (req.method === 'GET' && req.url === '/api/orders/fees')
+      return json(200, await feeSnapshot(selectedWallet().address, orders.list().find(r => r.openedBlock)));
     if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());

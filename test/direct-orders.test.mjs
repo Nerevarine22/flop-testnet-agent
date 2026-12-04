@@ -6,12 +6,57 @@ import { join } from 'node:path';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { checkDirect, directInput } from '../direct-network.mjs';
 import { createOrders } from '../direct-orders.mjs';
+import { guardedRuntime, describeFailure, guardEstimate } from '../wallet-guard.mjs';
 
 const key = new Uint8Array(32).fill(9), address = encodeAddress(key);
 const miner = encodeAddress(new Uint8Array(32).fill(3));
 const task = { miner, model: 'fixture/test', endpoint: 'https://miner.example.org', prompt: 'Summarize my notes.', cap: '0.02' };
 const channelId = '0x' + 'ab'.repeat(32);
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('wallet guard permits one opening only and blocks SDK paid recovery', async () => {
+  const stages = [];
+  let opened = 0;
+  const rt = guardedRuntime({ info: async () => true, open: async () => true, pause: () => true },
+    async () => ++opened, patch => stages.push(patch.stage));
+  await rt.chain.openChannelWithOffer({});
+  await assert.rejects(rt.chain.openChannelWithOffer({}), /already used/);
+  await rt.info(); await rt.open();
+  assert.deepEqual(stages, ['identity','session','inference']);
+  assert.throws(() => rt.pause(), /separate/);
+  for (const method of ['timeout','forceSettle','expireForceOpen']) assert.throws(() => rt.chain[method](), /separate/);
+  assert.equal(opened, 1);
+  assert.throws(() => guardEstimate(51n, '50'), /fee rose/);
+  assert.equal(describeFailure(new Error('HTTP 503 sensitive text')), 'The remote service returned HTTP 503.');
+});
+
+test('high opening and refund fees require separate approval bound to the amount and operation', async t => {
+  let unlocked = 0, refunds = 0;
+  const fee = '900000000000000000';
+  const { orders } = fixture(t, {
+    unlock: async () => { unlocked++; return { publicKey: key, lock() {} }; },
+    preview: async () => ({ fee: '0.9', feeCeiling: fee, startBlock: 45 }),
+    perform: async (_q, _p, save) => { save({ channelId, stage: 'inference' }); throw Error('HTTP 503'); },
+    inspect: async () => refunds ? { phase: 'closed', terminal: 'TimedOutRefunded', closingTx: 'tx', openingPaid: '1' }
+      : { networkState: 'Open', operation: 'timeout', finalizeFee: fee },
+    finalize: async () => { refunds++; }
+  });
+  const { id, highFee } = await orders.quote(task);
+  assert.equal(highFee, true);
+  const consent = { id, confirm: true, acceptHighFee: true, reviewedFee: fee };
+  await assert.rejects(orders.submit({ id, confirm: true }), /Fee protection/);
+  await assert.rejects(orders.submit({ ...consent, reviewedFee: '1' }), /Fee protection/);
+  assert.equal(unlocked, 0);
+  await orders.submit(consent); await tick();
+  const refund = { ...consent, fee, operation: 'timeout', confirmRefund: true };
+  await assert.rejects(orders.finish({ ...refund, operation: 'finalize' }));
+  await assert.rejects(orders.finish({ ...refund, confirmRefund: false }));
+  await assert.rejects(orders.finish({ ...refund, acceptHighFee: false }));
+  assert.equal(unlocked, 1);
+  assert.equal((await orders.finish(refund)).terminal, 'TimedOutRefunded');
+  await assert.rejects(orders.finish(refund));
+  assert.equal(refunds, 1);
+});
 
 function fixture(t, overrides = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'flop-direct-'));

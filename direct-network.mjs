@@ -5,9 +5,25 @@ import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
-import { walletRoutes } from './wallet-offers.mjs';
+import { walletRoutes, rankMiners } from './wallet-offers.mjs';
+import { guardedRuntime, guardEstimate, normalFee } from './wallet-guard.mjs';
+// SDK 0.14.0 accepts a runtime but does not re-export its factory.
+const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
 const same = computeChannel.sameSessionAccount;
 const hex = bytes => '0x' + Buffer.from(bytes).toString('hex');
+let sampleCall;
+export async function feeSnapshot(address, previous) {
+  const api = await chain();
+  const head = await api.rpc.chain.getFinalizedHead();
+  const view = await api.at(head);
+  const multiplier = await view.query.transactionPayment.nextFeeMultiplier();
+  if (!sampleCall && previous?.address === address && previous.openedBlock &&
+      previous.openedBlock <= (await api.rpc.chain.getHeader(head)).number.toNumber())
+    await openingDetails(api, previous, previous.openedBlock).catch(() => ({}));
+  const estimate = address && sampleCall ? (await api.tx(api.registry.createType('Call', sampleCall)).paymentInfo(address)).partialFee : null;
+  return { multiplier: formatRaw(multiplier), estimate: estimate == null ? null : formatRaw(estimate),
+    expensive: estimate != null && BigInt(estimate) > normalFee, limit: formatRaw(normalFee) };
+}
 
 function minerEndpoint(value) {
   let url;
@@ -94,9 +110,11 @@ async function terms(api, order, method, args) {
   if (!capacity?.fits || !calibration.isSome ||
       BigInt(calibration.unwrap().acceptedAt) + BigInt(view.consts.hwCalibration.calibrationLeaseBlocks) <= BigInt(height) ||
       offer.expiry <= BigInt(height)) throw new Refusal('The selected miner is no longer available.');
-  const info = await api.tx.computeChannel[method](...args).paymentInfo(order.address, { nonce: account.nonce });
+  const call = api.tx.computeChannel[method](...args);
+  sampleCall = call.method.toHex();
+  const info = await call.paymentInfo(order.address, { nonce: account.nonce });
   const fee = BigInt(info.partialFee);
-  const feeCeiling = fee + (fee + 9n) / 10n;
+  const feeCeiling = fee;
   const frozen = BigInt(account.data.frozen), keepAlive = BigInt(view.consts.balances.existentialDeposit);
   const available = BigInt(account.data.free) - (frozen > keepAlive ? frozen : keepAlive);
   await computeChannel.fetchSessionInfoEvidence(order.endpoint, {
@@ -106,7 +124,7 @@ async function terms(api, order, method, args) {
       backendModelName: order.backendModelName }
   }, fetch, AbortSignal.timeout(8000));
   if (available < escrow + feeCeiling) {
-    const error = new Refusal(`Insufficient available FLOP for ${order.model}. Spendable: ${formatRaw(available > 0n ? available : 0n)} FLOP. Escrow: ${formatRaw(escrow)} FLOP. Estimated opening fee: ${formatRaw(fee)} FLOP (limit with 10% buffer: ${formatRaw(feeCeiling)} FLOP). Fees vary. Check again later. No funds were reserved.`);
+    const error = new Refusal(`Insufficient available FLOP for ${order.model}. Spendable: ${formatRaw(available > 0n ? available : 0n)} FLOP. Escrow: ${formatRaw(escrow)} FLOP. Estimated opening fee: ${formatRaw(fee)} FLOP. Fees vary. Check again later. No funds were reserved.`);
     error.openingFee = fee;
     throw error;
   }
@@ -151,27 +169,45 @@ async function signingChain() {
 }
 
 export async function performDirect(order, pair, save) {
+  save({ stage: 'recheck' });
   const routes = await walletRoutes(order.address, order.cap, order.miner);
   const route = routes.find(r => r.miner === order.miner && r.model === order.model &&
     r.endpoint === order.endpoint && r.enclave === order.enclave && r.modelHash === order.modelHash);
   if (!route) throw new Refusal("The reviewed miner is no longer available. Find a new offer.");
+  await rankMiners([route]);
   order = { ...order, ...route };
   await probe(order.endpoint);
   const api = await signingChain();
   try {
-    const result = await runDirectSession({ ...options(order, api, pair),
+    const opts = options(order, api, { address: order.address });
+    let prepared;
+    const client = new computeChannel.ComputeChannelChainClient(new computeChannel.FlopChainSubmitter(api, pair, true, async tx => {
+      if (!prepared || Date.now() >= order.expires) throw new Refusal('Opening approval expired.');
+      const fee = (await tx.paymentInfo(order.address)).partialFee;
+      guardEstimate(fee, order.feeCeiling);
+      await tx.signAsync(pair);
+      save({ startBlock: prepared.startBlock, channelId: prepared.channelId, openingTx: tx.hash.toHex(),
+        phase: 'opening', stage: 'opening' });
+      pair.lock();
+      return tx;
+    }));
+    await computeChannel.ready();
+    const runtime = guardedRuntime(await createDirectSessionRuntime(opts), args => client.openChannelWithOffer(args), save);
+    const result = await runDirectSession({ ...opts,
       beforeOpen: async (method, args) => {
         const fresh = await terms(api, order, method, args);
-        if (Date.now() >= order.expires || fresh.identity !== order.identity || BigInt(fresh.feeRaw) > BigInt(order.feeCeiling))
+        guardEstimate(fresh.feeRaw, order.feeCeiling);
+        if (Date.now() >= order.expires || fresh.identity !== order.identity)
           throw new Refusal("Terms changed. Request a fresh estimate.");
-        save({ startBlock: fresh.startBlock, channelId: fresh.channelId, phase: 'opening' });
+        prepared = fresh;
       },
       onVerified: async (receipt, claim) => {
         const reply = new TextDecoder().decode(computeChannel.decodeTextTurnOutput(receipt.output));
-        save({ phase: 'answered', reply, receiptRoot: hex(claim.finalRoot),
+        runtime.markVerified();
+        save({ phase: 'answered', stage: 'verified', reply, receiptRoot: hex(claim.finalRoot),
           recovery: computeChannel.encodeJournalValue({ receipt, claim }) });
       }
-    });
+    }, runtime);
     save({ phase: 'checking', reply: result.reply, settlementTx: result.settleTx,
       challengeEnd: result.settlement.challengeEnd?.toString() || null });
   } catch (e) {
@@ -184,18 +220,40 @@ export async function performDirect(order, pair, save) {
   } finally { await api.disconnect(); }
 }
 
+async function transactionDetails(api, block, events, index, address) {
+  const tx = (await api.rpc.chain.getBlock(block)).block.extrinsics[index];
+  const fee = events.find(({ phase, event }) => phase.isApplyExtrinsic && phase.asApplyExtrinsic.toNumber() === index &&
+    event.section === 'transactionPayment' && event.method === 'TransactionFeePaid' && same(event.data[0].toU8a(), address));
+  return { hash: tx.hash.toHex(), fee: fee ? formatRaw(fee.event.data[1]) : null, call: tx.method.toHex() };
+}
+
+async function openingDetails(api, row, height) {
+  const block = await api.rpc.chain.getBlockHash(height);
+  const events = await api.query.system.events.at(block);
+  const event = events.find(({ phase, event }) => phase.isApplyExtrinsic && event.section === 'computeChannel' &&
+    event.method === 'ChannelOpened' && event.data[0].toHex() === row.channelId);
+  if (!event) return {};
+  const tx = await transactionDetails(api, block, events, event.phase.asApplyExtrinsic.toNumber(), row.address);
+  sampleCall ??= tx.call;
+  return { openingTx: tx.hash, openingPaid: tx.fee, openedBlock: height };
+}
+
 async function eventAt(api, row, height) {
   const block = await api.rpc.chain.getBlockHash(height);
   const at = await api.at(block);
-  for (const { phase, event } of await at.query.system.events()) {
+  const events = await at.query.system.events();
+  for (const { phase, event } of events) {
     if (!phase.isApplyExtrinsic || event.section !== 'computeChannel' ||
       !['Settled','ForceOpenExpired','TimedOutRefunded','AuditDataForfeited'].includes(event.method) ||
       event.data[0].toHex() !== row.channelId) continue;
     const index = phase.asApplyExtrinsic.toNumber();
-    if (event.method !== 'Settled') return { phase: 'closed', terminal: event.method, block: block.toHex() };
+    const tx = await transactionDetails(api, block, events, index, row.address);
+    const closed = { networkState: 'Closed', closingTx: tx.hash, closingPaid: tx.fee, closedBlock: height, finalizeFee: null };
+    if (event.method !== 'Settled') return { ...closed, phase: 'closed', terminal: event.method, block: block.toHex(),
+      refunded: event.method === 'TimedOutRefunded' ? formatRaw(event.data[1]) : null };
     const evidence = await verifyPayment(row.address, row.channelId, block.toHex() + ':' + index);
     if (!evidence.payerMatches || !same(evidence.miner, row.miner)) throw Error('Payment parties differ');
-    return { phase: 'paid', evidence };
+    return { ...closed, phase: 'paid', evidence };
   }
 }
 
@@ -209,6 +267,7 @@ export async function checkDirect(row, connect = chain) {
   if (!same(ch.agent.toU8a(), row.address) || !same(ch.miner.toU8a(), row.miner)) throw Error('Channel parties differ');
   const networkState = ch.state.type;
   const height = (await api.rpc.chain.getHeader(head)).number.toNumber();
+  const base = { networkState, height, finalizeFee: null, operation: null };
   if (ch.state.isSettling) {
     const end = Number(ch.state.asSettling.challengeEnd);
     let finalizeFee = null;
@@ -216,7 +275,20 @@ export async function checkDirect(row, connect = chain) {
       const account = await view.query.system.account(row.address);
       finalizeFee = (await api.tx.computeChannel.finalize(row.channelId).paymentInfo(row.address, { nonce: account.nonce })).partialFee.toString();
     }
-    return { networkState, challengeEnd: String(end), finalizeFee };
+    return { ...base, operation: 'finalize', challengeEnd: String(end), finalizeFee };
+  }
+  if (networkState === 'Open' && ch.sla) {
+    const timeoutBlock = Number(ch.openedAt) + Number(ch.sla.maxDuration) + 1;
+    const operation = height >= timeoutBlock ? 'timeout' : row.recovery?.claim && row.phase === 'unknown' &&
+      !row.forceAttempt && !row.uncertainSettlement ? 'forceSettle' : null;
+    const patch = { ...base, timeoutBlock, operation };
+    if (!row.finalizeAttempt) {
+      const tx = recoveryCall(api, row, operation || 'timeout');
+      const fee = (await tx.paymentInfo(row.address)).partialFee.toString();
+      if (operation) patch.finalizeFee = fee;
+      else patch.timeoutEstimate = formatRaw(fee);
+    }
+    return patch;
   }
   if (!ch.state.isClosed) return { networkState, finalizeFee: null };
   // The indexer is only a height hint. Verify against the finalized canonical chain.
@@ -224,10 +296,12 @@ export async function checkDirect(row, connect = chain) {
     const r = await fetch('https://testnet.flopscan.io/api/compute-channels/' + row.channelId,
       { redirect: 'error', signal: AbortSignal.timeout(3500) });
     if (r.ok) {
-      const hint = (await r.json()).statusBlockNumber;
+      const { statusBlockNumber: hint, openedBlock } = await r.json();
+      if (Number.isSafeInteger(openedBlock) && openedBlock >= row.startBlock && openedBlock <= height)
+        Object.assign(base, await openingDetails(api, row, openedBlock).catch(() => ({})));
       if (Number.isSafeInteger(hint) && hint >= row.startBlock && hint <= height) {
         const found = await eventAt(api, row, hint);
-        if (found) return found;
+        if (found) return { ...base, ...found };
       }
     }
   } catch { /* Continue from the durable finalized-block cursor. */ }
@@ -235,21 +309,33 @@ export async function checkDirect(row, connect = chain) {
   while (cursor <= height && cursor < (row.cursor ?? row.startBlock) + 32) {
     const batch = Array.from({ length: Math.min(8, height - cursor + 1) }, (_, i) => eventAt(api, row, cursor + i));
     const found = (await Promise.all(batch)).find(Boolean);
-    if (found) return found;
+    if (found) return { ...base, ...found };
     cursor += batch.length;
   }
-  return { networkState, cursor };
+  return { ...base, cursor };
+}
+
+function recoveryCall(api, row, operation) {
+  if (operation === 'forceSettle') {
+    const claim = computeChannel.decodeJournalValue(row.recovery.claim);
+    if (hex(claim.channelId) !== row.channelId) throw new Refusal('Receipt belongs to another channel.');
+    return api.tx.computeChannel.forceSettle(...computeChannel.settlementArgs(claim));
+  }
+  if (operation !== 'timeout' && operation !== 'finalize') throw new Refusal('No recovery action is ready.');
+  return api.tx.computeChannel[operation](row.channelId);
 }
 
 export async function finalizeDirect(row, pair, save) {
   const api = await signingChain();
   try {
     const state = await checkDirect(row);
-    if (!state.finalizeFee || BigInt(state.finalizeFee) > BigInt(row.finalizeFee))
+    if (!state.finalizeFee || state.operation !== row.operation || BigInt(state.finalizeFee) > BigInt(row.finalizeFee))
       throw new Refusal("Channel state or fee changed. Check again.");
-    const tx = api.tx.computeChannel.finalize(row.channelId);
+    const tx = recoveryCall(api, row, row.operation);
+    guardEstimate((await tx.paymentInfo(row.address)).partialFee, row.finalizeFee);
     await tx.signAsync(pair);
     save({ finalizeAttempt: tx.hash.toHex(), finalizeFee: null });
     await watchTransaction(tx, pair, { api, waitForFinality: true, alreadySigned: true });
+    if (row.operation === 'forceSettle') save({ finalizeAttempt: null, forceAttempt: tx.hash.toHex(), phase: 'checking' });
   } finally { await api.disconnect(); }
 }

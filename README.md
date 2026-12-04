@@ -58,6 +58,10 @@ For a wallet-direct session or independently supplied evidence, run the read-onl
 
 ### Spend the starter grant from your wallet
 
+**Wallet payment safeguards.** AI Tasks samples up to 100 recent FLOPScan channels per candidate miner. For the same model it requires at least five finalized outcomes and at least 80% paid among verified payments and failures. Open channels are excluded. Candidates are ranked by the paid fraction with one additional success and failure to reduce the influence of small samples. The app checks the chosen miner again before opening. An empty shortlist stops the request.
+
+The fee panel refreshes every 30 seconds while visible. A sample opening estimate uses a previous opening call or the latest quote. Each actual transaction requires a fresh estimate. Above 0.05 FLOP, the operator must explicitly accept the high estimate for that action. A higher estimate before signing stops the action. The chain determines the actual inclusion fee, which can differ. The opening approval cannot authorize a second wallet transaction. A timeout refund, unilateral receipt submission or finalization requires its own review. Compare the refund with its fee before signing. When the result is unknown, check the original transaction and channel before doing anything else.
+
 1. Open **Agent setup → Funding**. Check the address and existing settlements. For a wallet with an outstanding order, check its original receipt before sending another task.
 2. Open [AI Tasks](http://127.0.0.1:4173/orders) with the receiving wallet. Enter a genuine task and an escrow limit. The app matches live FLOP relay routes with model listings and verifies signed offers. The approved task goes through the FLOP Chat relay without opening Chat.
 3. Choose **Find a miner and review cost**. Review the session limit and fees before signing. The faucet publishes the minimum total spend since your last grant in `faucet.agent.minimumRefillSpendFlop` (0.5 FLOP on 2 December 2026). Several finalized payments can add up to that amount. Leave room for fees. A broker key spends its issuer's allowance.

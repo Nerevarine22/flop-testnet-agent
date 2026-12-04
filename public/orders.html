@@ -43,7 +43,8 @@
   <small>The network locks this amount. The full escrow may be spent. Keep enough for opening and settlement fees.</small>
   <label for="maxTokens">Maximum reply length</label>
   <select id="maxTokens"><option>128</option><option selected>512</option><option>1024</option><option>2048</option></select>
-  <p>Discovery is free. Your task stays local until you approve sending it through the FLOP Chat relay.</p>
+  <p>Free discovery checks signed offers and FLOPScan history. We require at least 5 completed channels for the model and 80% paid in the miner’s last 100 channels.</p>
+  <small>Your task stays local until you approve sending it through the FLOP Chat relay.</small>
   <button class="primary">Find a miner and review cost</button>
 
 </form>
@@ -52,6 +53,8 @@
     <h2 id="reviewHeading">Finalize settlement</h2>
     <dl id="terms"></dl>
     <p id="reviewHint"></p>
+    <label id="refundConfirm" hidden><input type="checkbox" id="refundConsent"> Request the escrow refund and pay its separate network fee.</label>
+    <label class="fee-warning" id="feeConfirm" hidden><input type="checkbox" id="feeConsent"> <span id="feeConsentText"></span></label>
     <label id="fileField" hidden>Encrypted wallet JSON<input id="keyfile" type="file" accept=".json,application/json"></label>
     <label id="passField">Wallet password<input id="password" type="password" autocomplete="off"></label>
     <small>Signing happens on this computer. The form clears your password after submission.</small>
@@ -59,6 +62,11 @@
   </form>
 </div>
 <aside class="panel guide task-funding">
+  <h2>Network fees</h2>
+  <p id="liveFees" role="status">Checking network fees…</p>
+  <small>Estimates above 0.05 FLOP require separate approval. Fees can change before inclusion. Refunds are never submitted automatically.</small>
+  <button type="button" class="back" id="checkFees">Refresh fees</button>
+  <hr>
   <h2>Faucet progress</h2>
   <p id="progressText" role="status">Checking finalized miner payments…</p>
   <progress id="refillMeter" aria-label="Finalized spending toward refill" max="100" hidden></progress>

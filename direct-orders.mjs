@@ -7,6 +7,7 @@ import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
 import { checkDirect, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
 import { findWalletOffer } from './wallet-offers.mjs';
+import { feeCheck, normalFee, describeFailure } from './wallet-guard.mjs';
 
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
 export function createOrders(directory, {
@@ -36,11 +37,19 @@ export function createOrders(directory, {
     const { recovery, ...publicRow } = row;
     const receipt = recovery?.receipt;
     const completionTokens = computeChannel.decodeJournalValue(receipt?.completionTokens)?.toString();
-    return { ...publicRow, maxTokens: row.maxTokens ?? 128, finishReason: receipt?.finishReason, completionTokens,
+    return { ...publicRow, highFee: !!row.finalizeFee && BigInt(row.finalizeFee) > normalFee,
+      maxTokens: row.maxTokens ?? 128, finishReason: receipt?.finishReason, completionTokens,
       running: running.has(row.id), finalizeFeeFLOP: row.finalizeFee ? formatRaw(row.finalizeFee) : null };
   }
   async function check(id) {
     const row = find(id);
+    if (row.channelId && row.phase === 'closed' && row.terminal === 'TimedOutRefunded' &&
+        (!row.closingTx || row.openingPaid == null)) {
+      const patch = await inspect(row);
+      if (patch.terminal === row.terminal && patch.block === row.block)
+        commit(rows.map(r => r.id === id ? { ...r, ...patch } : r));
+      return summary(find(id));
+    }
     if (row.phase === 'paid' && row.evidence?.payerMatches && row.evidence.voucherUnits == null) {
       const e = row.evidence;
       const fresh = await verify(row.address, row.channelId, e.blockHash + ':' + e.index);
@@ -77,7 +86,8 @@ export function createOrders(directory, {
       if (drafts.size >= 30) drafts.delete(drafts.keys().next().value);
       const id = randomUUID(), expires = Math.min(quote.task.validUntil ?? Infinity, Date.now() + 120000);
       drafts.set(id, { ...quote.task, ...details, id, expires });
-      return { ...quote.task, id, expires, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling) };
+      return { ...quote.task, id, expires, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling),
+        reviewedFee: details.feeCeiling, highFee: BigInt(details.feeCeiling) > normalFee };
     },
     async submit(input) {
       const w = wallet();
@@ -86,6 +96,7 @@ export function createOrders(directory, {
       if (previous) return summary(previous);
       const q = drafts.get(input.id);
       if (!q || q.address !== w.address || q.expires <= Date.now()) throw new Refusal("Offer expired. Request a new estimate.");
+      feeCheck(q.feeCeiling, input);
       if (rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
         throw new Refusal("Check the outcome of the previous order first.");
       const pair = await pairFor(w, input);
@@ -95,13 +106,19 @@ export function createOrders(directory, {
         if (q.expires <= Date.now() || rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
           throw new Refusal("Refresh the order and check the previous payment.");
         const { id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock } = q;
-        commit([{ id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock, phase: 'ordered', created: Date.now() }, ...rows]);
+        commit([{ id, address, miner, model, endpoint, cap, fee, history: q.history, maxTokens, startBlock,
+          phase: 'ordered', stage: 'recheck', created: Date.now() }, ...rows]);
         drafts.delete(id);
         running.add(id);
         void (async () => {
           try { await perform(q, pair, patch => save(id, patch)); }
-          catch (e) { save(id, { phase: find(id).channelId ? 'unknown' : 'failed',
-            message: e instanceof Refusal ? e.message : undefined }); }
+          catch (e) {
+            const diagnostics = computeChannel.getDirectSessionDiagnostics(e);
+            save(id, { phase: find(id).channelId ? 'unknown' : 'failed',
+              failureCode: diagnostics?.failure?.code,
+              uncertainSettlement: diagnostics?.recovery?.code === 'RECONCILIATION_UNKNOWN',
+              message: describeFailure(e, find(id).stage) });
+          }
           finally { pair.lock(); running.delete(id); }
           try { await check(id); } catch { /* The operator can recheck the original order. */ }
         })().catch(() => { /* The original intent is durable before any spend. */ });
@@ -110,11 +127,16 @@ export function createOrders(directory, {
     },
     async finish(input) {
       const row = find(input.id);
-      if (input.confirm !== true || !row.finalizeFee || row.finalizeFee !== input.fee ||
+      if (input.confirm !== true || !row.finalizeFee || row.finalizeFee !== input.fee || input.operation !== row.operation ||
           running.has(row.id) || finished(row) || row.finalizeAttempt) throw new Refusal("Refresh the status and confirm the finalization fee.");
+      feeCheck(row.finalizeFee, input);
+      if (row.operation === 'timeout' && input.confirmRefund !== true)
+        throw new Refusal('Confirm the refund and its separate network fee.');
       const pair = await pairFor(wallet(), input);
+      if (running.has(row.id) || find(row.id) !== row) { pair.lock(); throw new Refusal('Order changed. Refresh before signing.'); }
+      running.add(row.id);
       try { await finalize(row, pair, patch => save(row.id, patch)); }
-      finally { pair.lock(); }
+      finally { pair.lock(); running.delete(row.id); }
       return check(row.id);
     }
   };

@@ -149,6 +149,11 @@ button:disabled { opacity: .65; }
 .task-examples { display: flex; align-items: stretch; gap: 10px; margin-bottom: 6px; }
 .task-examples select { min-width: 0; margin: 0; flex: 1; }
 .task-examples #pickTask { margin: 0; }
+.task-funding hr { margin: 22px 0; border: 0; border-top: 1px solid var(--line); }
+.fee-warning { color: #ffcf83; background: #372b1a; padding: 12px; border-radius: 5px; }
+#liveFees { font-variant-numeric: tabular-nums; white-space: pre-line; }
+#approve input[type=checkbox] { width: 18px; height: 18px; vertical-align: middle; accent-color: var(--cyan); }
+#entries .order-update { padding: 10px 14px; background: var(--tint); border-radius: 5px; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .task-examples { flex-direction: column; } }
 #progressText { font: 600 1.1rem/1.4 var(--mono); color: var(--ink); }
 #progressHint, #taskForm p { font-size: .9rem; color: var(--muted); }

@@ -5,6 +5,36 @@ const phases = {
   failed: "Stopped before submission", rejected: "Channel opening declined", paid: "Payment confirmed", closed: "Channel closed without verified payment"
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
+const stages = { recheck: 'Rechecking miner history, signed terms and fee', opening: 'Waiting for channel finality',
+  identity: 'Verifying the miner and model', session: 'Connecting to the miner', inference: 'Waiting for a verified reply',
+  verified: 'Reply verified · checking capacity for settlement', settlement: 'Waiting for miner settlement' };
+const operations = { timeout: 'Request refund', forceSettle: 'Submit signed receipt', finalize: 'Finalize settlement' };
+const brief = value => Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 });
+function orderStatus(r) {
+  if (r.terminal === 'TimedOutRefunded') return 'Timed out · escrow refunded';
+  if (terminal(r)) return phases[r.phase];
+  if (r.finalizeAttempt) return 'Transaction submitted · checking finality';
+  if (r.finalizeFee && !r.running) return operations[r.operation] + ' · approval required';
+  if (r.networkState === 'Settling') return 'Settlement posted · challenge period';
+  if (r.networkState === 'Closed') return 'Channel closed · locating the final event';
+  if (r.running && stages[r.stage]) return stages[r.stage];
+  if (r.networkState === 'Open' && !r.running && !r.reply) return 'No verified reply · escrow locked';
+  return phases[r.phase];
+}
+let checkingFees = false;
+async function refreshFees() {
+  if (checkingFees) return;
+  checkingFees = true;
+  const label = el('liveFees');
+  try {
+    const s = await get('/api/orders/fees');
+    label.classList.toggle('fee-warning', s.expensive);
+    label.textContent = (s.estimate != null ? 'Sample opening fee ≈ ' + brief(s.estimate) + ' FLOP' : 'Get an offer for an opening estimate') +
+      '\nNetwork multiplier ×' + Number(s.multiplier).toFixed(2) + ' · ' + new Date().toLocaleTimeString();
+  } catch { label.textContent = 'Fee data unavailable. Check again before signing.'; }
+  finally { checkingFees = false; }
+}
+el('checkFees').onclick = refreshFees;
 let setup, approval, orders = [], busy = false;
 const taskExamples = {
   identity: 'Explain the difference between a wallet address and an agent DID on FLOP Testnet. Give one example of when I would use each.',
@@ -63,10 +93,22 @@ function review(data) {
   approval = data;
   const opening = !data.channelId;
   el('taskForm').hidden = true;
-  el('reviewHeading').textContent = opening ? 'Review wallet payment' : 'Finalize settlement';
-  el('wallet-send').textContent = opening ? 'Sign and send task' : 'Sign finalization';
+  const refund = data.operation === 'timeout';
+  el('reviewHeading').textContent = opening ? 'Review wallet payment' : operations[data.operation];
+  el('wallet-send').textContent = opening ? 'Sign and send task' : operations[data.operation];
+  el('refundConfirm').hidden = !refund;
+  el('refundConsent').required = refund;
+  el('feeConfirm').hidden = !data.highFee;
+  el('feeConsent').required = !!data.highFee;
+  el('feeConsent').checked = el('refundConsent').checked = false;
+  const cost = opening ? data.fee : data.finalizeFeeFLOP;
+  el('feeConsentText').textContent = 'I approve the high network fee estimate of ' + cost +
+    ' FLOP above the 0.05 FLOP safety limit. The actual fee can change before inclusion.';
   el('reviewHint').textContent = opening
     ? 'Approve one task for this miner through the FLOP relay. The escrow may be spent in full. Settlement can require additional network fees. A reply alone does not confirm payment.'
+    : refund ? 'A refund does not count as miner spend. ' + (Number(cost) >= Number(data.cap)
+      ? 'Warning: the estimated fee equals or exceeds your escrow. Waiting may cost less.' : 'The network charges a separate fee.')
+    : data.operation === 'forceSettle' ? 'Post the verified receipt on-chain. A separate finalization fee may apply after the challenge period.'
     : 'The challenge period has ended. Review the fee before signing the finalization transaction.';
   el('approve').hidden = false;
   el('history').hidden = true;
@@ -75,7 +117,8 @@ function review(data) {
     pairs.push(['Task', data.prompt], ['Reply limit', data.maxTokens + ' tokens'], ['Escrow', data.cap + ' FLOP'],
       ['Estimated opening fee', data.fee + ' FLOP'], ['Opening fee limit', data.openingFeeLimit + ' FLOP'],
       ['Review expires', new Date(data.expires).toLocaleTimeString()]);
-  } else pairs.push(["Channel", data.channelId], ["Estimated finalization fee", data.finalizeFeeFLOP + ' FLOP']);
+    if (data.history) pairs.push(['Miner history', data.history.paid + ' of ' + data.history.completed + ' completed channels paid for this model']);
+  } else pairs.push(["Channel", data.channelId], ['Escrow', data.cap + ' FLOP'], ["Estimated network fee", cost + ' FLOP']);
   facts(el('terms'), pairs);
   el('fileField').hidden = setup.signer !== 'external';
   el('keyfile').required = setup.signer === 'external';
@@ -106,7 +149,7 @@ function addNextStep(article, r) {
   } else if (terminal(r)) {
     article.append(node('p', "This channel is closed. Review its network event and wallet balance before placing another order."));
   } else if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
-    article.append(node('p', "The challenge period has ended. Review the fee below and confirm finalization."));
+    article.append(node('p', "Review the proposed channel action and network fee before signing."));
   } else {
     article.append(node('p', "Your reply is saved. Keep the server running while the app checks settlement. You can also check manually."));
   }
@@ -118,12 +161,37 @@ function draw() {
   const expanded = new Set([...el('entries').querySelectorAll('details[open]')].map(d => d.dataset.order));
   el('entries').replaceChildren(...orders.map(r => {
     const article = document.createElement('article');
-    const status = r.phase === 'opening' && r.networkState === 'Open' ? "Channel open · waiting for miner" :
-      r.networkState === 'Settling' && !terminal(r) ? "Settlement in progress" : phases[r.phase];
+    const status = orderStatus(r);
     const heading = node('h3', status);
-    heading.classList.add(r.phase === 'paid' ? 'paid-state' : !terminal(r) && r.phase !== 'unknown' ? 'pending-state' : 'order-state');
+    heading.classList.add(r.phase === 'paid' ? 'paid-state' : !terminal(r) && r.running ? 'pending-state' : 'order-state');
     article.append(heading, node('small', new Date(r.created).toLocaleString('en-GB') + ' · ' + r.id));
     const pairs = [["Model", r.model], ["Session escrow", r.cap + ' FLOP']];
+    if (r.history) pairs.push(['Miner history at review', r.history.paid + ' / ' + r.history.completed + ' paid']);
+    if (r.failureCode) pairs.push(['SDK diagnostic', r.failureCode]);
+    if (r.finalizeAttempt) pairs.push(['Submitted transaction', r.finalizeAttempt]);
+    if (r.openingPaid != null) pairs.push(['Opening fee paid', r.openingPaid + ' FLOP']);
+    else if (r.fee) pairs.push(['Opening estimate', r.fee + ' FLOP']);
+    if (r.closingPaid != null) pairs.push(['Closing fee paid', r.closingPaid + ' FLOP']);
+    if (r.refunded != null) pairs.push(['Escrow returned', r.refunded + ' FLOP']);
+    if (r.terminal === 'TimedOutRefunded') {
+      const fees = r.openingPaid != null && r.closingPaid != null
+        ? ' Fees paid: ' + brief(r.openingPaid) + ' opening + ' + brief(r.closingPaid) + ' closing (FLOP).' : '';
+      const note = node('p', (r.refunded != null ? r.refunded + ' FLOP returned.' : 'Refund confirmed.') +
+        ' No miner payout. No faucet credit.' + fees + (!r.message ? ' The chain did not record the cause of non-delivery.' : ''));
+      note.className = 'order-update'; article.append(note);
+    }
+    if (!terminal(r) && r.networkState === 'Open' && r.timeoutBlock) {
+      const remaining = Math.max(0, r.timeoutBlock - r.height);
+      const note = node('p', 'Finalized block ' + r.height + ' · ' + (remaining
+        ? 'Refund available from block ' + r.timeoutBlock + ' (' + remaining + ' blocks left).'
+        : 'The timeout has passed.') + ' No automatic refund.' +
+        (remaining && r.timeoutEstimate ? ' Estimated refund fee now: ' + brief(r.timeoutEstimate) + ' FLOP.' : ''));
+      note.className = 'order-update'; article.append(note);
+    }
+    if (!terminal(r) && r.finalizeFee) article.append(node('p', 'Estimated fee: ' + r.finalizeFeeFLOP + ' FLOP. ' +
+      (r.highFee ? 'High fee · wait or review separately.' : 'Review before signing.')));
+    if (r.openingTx) article.append(explorerLink('Opening transaction', 'transactions', r.openingTx), ' · ');
+    if (r.closingTx && !r.evidence) article.append(explorerLink('Closing transaction', 'transactions', r.closingTx));
     if (r.channelId) pairs.push(["Channel", r.channelId]);
     if (r.challengeEnd) pairs.push(["Challenge ends", "Block " + r.challengeEnd]);
     if (r.evidence) pairs.push(["Payer", r.evidence.payer], ["Miner", r.evidence.miner],
@@ -159,7 +227,7 @@ function draw() {
       };
       article.append(download);
     }
-    if (r.message) article.append(node('p', r.message));
+    if (r.message) article.append(node('p', (stages[r.stage] ? 'Last step: ' + stages[r.stage] + '. ' : '') + r.message));
     addNextStep(article, r);
     if (r.phase === 'paid' && r.evidence?.payerMatches && r.evidence.voucherUnits == null) {
       const verify = node('button', 'Check voucher issuance');
@@ -171,12 +239,16 @@ function draw() {
       });
       article.append(verify);
     }
-    if (!terminal(r) && r.channelId) {
+    if ((!terminal(r) || (r.terminal === 'TimedOutRefunded' && r.openingPaid == null)) && r.channelId) {
       const check = node('button', "Check payment");
-      check.className = 'back'; check.onclick = () => run(async () => { await refresh(r.id); el('notice').textContent = "Order status updated."; });
+      check.className = 'back'; check.onclick = () => run(async () => {
+        el('notice').textContent = 'Checking finalized channel events…';
+        await refresh(r.id);
+        el('notice').textContent = orderStatus(orders.find(order => order.id === r.id));
+      });
       article.append(check);
       if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
-        const finish = node('button', "Review finalization"); finish.className = 'primary';
+        const finish = node('button', 'Review · ' + operations[r.operation]); finish.className = 'primary';
         finish.onclick = () => review(r); article.append(finish);
       }
     }
@@ -198,9 +270,9 @@ async function refresh(id) {
 el('taskForm').onsubmit = e => {
   e.preventDefault();
   run(async () => {
-    el('notice').textContent = 'Finding available miners and verifying signed offers, capacity and fees…';
+    el('notice').textContent = 'Checking miner history, signed offers, capacity and fees…';
     const data = await action('quote', { prompt: el('wallet-prompt').value, cap: el('wallet-cap').value.trim(),
-      maxTokens: Number(el('maxTokens').value) });
+      maxTokens: Number(el('maxTokens').value) }).finally(refreshFees);
     el('notice').textContent = 'Signed offer verified. Review the payment before sending.';
     review(data);
   });
@@ -220,10 +292,12 @@ el('approve').onsubmit = e => {
     el('password').value = '';
     el('notice').textContent = "Processing approval…";
     const opening = !data.channelId;
-    await action(opening ? 'submit' : 'finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password });
+    await action(opening ? 'submit' : 'finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password,
+      operation: data.operation, reviewedFee: opening ? data.reviewedFee : data.finalizeFee,
+      acceptHighFee: el('feeConsent').checked, confirmRefund: el('refundConsent').checked });
     history.replaceState(null, '', '/orders#history');
     dismiss();
-    el('notice').textContent = opening ? 'Order saved. Follow the payment and reply below.' : "Finalization submitted. Check the original channel below.";
+    el('notice').textContent = opening ? 'Order saved. Follow the payment and reply below.' : "Transaction submitted. Check the original channel below.";
     await refresh();
     el('history').scrollIntoView({ block: 'start' });
   });
@@ -232,6 +306,9 @@ async function load() {
   setup = await get('/api/setup');
   void showFunding();
   await refresh();
+  const previous = orders.find(r => r.terminal === 'TimedOutRefunded' && !r.closingTx);
+  if (previous) await refresh(previous.id);
+  void refreshFees();
   if (location.hash === '#history') el('history').scrollIntoView({ block: 'start' });
   el('notice').textContent = !setup.address ? 'Connect a wallet in Agent setup first.' :
     setup.signer === 'external' ? 'Connect a signing key in Agent setup to pay for a task.' : '';
@@ -297,6 +374,7 @@ function showMode() {
 if (location.pathname === '/workspace') history.replaceState(null, '', '/orders#broker');
 window.addEventListener('hashchange', showMode);
 showMode();
+setInterval(() => { if (!document.hidden && !el('walletPanel').hidden && !busy) void refreshFees(); }, 30000);
 setInterval(() => {
   if (!document.hidden && !busy && !approval && setup && orders.some(r => !terminal(r))) run(() => refresh());
 }, 10000);

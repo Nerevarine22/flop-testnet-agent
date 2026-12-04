@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
-import { eligibleRoutes, findWalletOffer } from '../wallet-offers.mjs';
+import { eligibleRoutes, findWalletOffer, rankMiners } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
 
 const account = n => encodeAddress(new Uint8Array(32).fill(n));
@@ -10,6 +10,23 @@ const route = { miner, enclaveKey: hash, model: 'test', minEscrowRaw: '5', expir
 const model = { id: 'test', 'x-flop': { model_hash: hash, decode_policy_hash: hash,
   price_sources: [miner, payer].map(miner_address => ({ miner_address, expires_at: new Date(1800).toISOString() })) } };
 const input = { prompt: ' Explain finality. ', cap: '0.5', endpoint: 'https://example.org', miner: payer };
+
+test('rank independent paid outcomes for the same miner and model, fail closed on poor or missing history', async () => {
+  const routes = [miner, account(3), account(4)].map(miner => ({ miner, modelHash: hash }));
+  const read = async miner => {
+    const count = miner === account(3) ? 5 : miner === account(4) ? 3 : 4;
+    const rows = Array.from({ length: 5 }, (_, i) => ({ miner, agent: payer, modelHash: hash,
+      channelId: '0x' + String(i).padStart(64, '0'), observationHead: 'finalized',
+      settlement: { event: 'computeChannel.Settled', extrinsicHash: hash }, minerPaid: '1',
+      status: i < count ? 'settled' : 'timedout', paymentStatus: i < count ? 'PAID' : 'REFUNDED' }));
+    return [...rows, rows[0], { ...rows[0], channelId: hash, observationHead: 'pending' },
+      { ...rows[0], channelId: hash, modelHash: 'different' }, { ...rows[0], channelId: hash, status: 'open', paymentStatus: 'LOCKED' }];
+  };
+  const result = await rankMiners(routes, read);
+  assert.deepEqual(result.map(r => [r.miner, r.history.paid, r.history.completed]), [[account(3),5,5],[miner,4,5]]);
+  await assert.rejects(rankMiners(routes, async () => []), /history filter/);
+  await assert.rejects(rankMiners(routes, async () => { throw Error(); }), /Cannot verify/);
+});
 
 test('wallet discovery matches independent, live, affordable routes and pins the relay', () => {
   const routes = [route, { ...route, miner: payer }, { ...route, miner: account(3) },
