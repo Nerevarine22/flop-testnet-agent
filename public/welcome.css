@@ -72,6 +72,7 @@ body { min-height: 100vh; }
 .choice span { grid-column: 2; color: var(--muted); font: 400 .9rem/1.4 "Instrument Sans","Segoe UI",sans-serif; }
 .choice::before { content: "+"; grid-row: span 2; display: grid; place-items: center; height: 36px; width: 36px; color: var(--blue); background: var(--tint); font: 1.4rem var(--mono); border-radius: 6px; }
 #fromDid::before { content: "⟲"; background: #132e51; color: #79b6ff; }
+#fromWallet::before { content: "→"; background: #123b38; color: #51e2b2; }
 .choice:hover { background: #15283b; border-color: #288199; }
 .guide label { display: block; font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
 .guide input:not([type=checkbox]), textarea, select { width: 100%; padding: 11px 12px; color: var(--ink); background: var(--inset); border: 1px solid #485772; border-radius: 5px; }

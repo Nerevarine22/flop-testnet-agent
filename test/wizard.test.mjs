@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createWizard } from '../wizard.mjs';
 import { chooseWallet, selectedWallet, attachSigner, encryptedBackup, signingPair } from '../wizard-wallet.mjs';
 import { Keyring } from '@polkadot/keyring';
+import { ed25519Did } from '../identity.mjs';
 import { cryptoWaitReady, mnemonicGenerate } from '@polkadot/util-crypto';
 
 test('encrypted imports match the selected address, preserve its DID and cannot replace an existing signer', async t => {
@@ -41,6 +42,24 @@ test('encrypted imports match the selected address, preserve its DID and cannot 
     assert.equal(signer.address, address);
     assert.equal(signer.type, type); signer.lock();
     assert.throws(() => attachSigner({ address, keyfile }));
+
+    for (const previewFirst of [true, false]) {
+      const folder = join(root, previewFirst ? 'preview' : 'direct');
+      mkdirSync(folder);
+      process.chdir(folder);
+      if (previewFirst) {
+        const preview = await chooseWallet({ mode: 'existing', address });
+        assert.equal(preview.did, '');
+        assert.equal(preview.keyType, undefined);
+        attachSigner({ address, keyfile });
+      } else {
+        await chooseWallet({ mode: 'existing', address, keyfile });
+      }
+      const connected = selectedWallet();
+      assert.equal(connected.address, address);
+      assert.equal(connected.keyType, type);
+      assert.equal(connected.did, type === 'ed25519' ? ed25519Did(pair.publicKey) : '');
+    }
   }
 });
 

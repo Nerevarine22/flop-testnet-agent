@@ -8,7 +8,7 @@ import { prepare, broadcast, checkBlock, receipt, availableRaw } from './registr
 export function wizardState() {
   const w = selectedWallet();
   const record = receipt();
-  return { address: w.address, did: w.did, faucetProfile: process.cwd(), phraseImport: true, wizardKey: hasWizardBackup(w), signer: w.keyfile ? 'local' : process.env.FLOP_ED25519_SEED ? 'legacy' : 'external',
+  return { address: w.address, did: w.did, keyType: w.keyType, faucetProfile: process.cwd(), phraseImport: true, wizardKey: hasWizardBackup(w), signer: w.keyfile ? 'local' : process.env.FLOP_ED25519_SEED ? 'legacy' : 'external',
     record: record?.address === w.address ? record : null, otherRecord: !!record && record.address !== w.address };
 }
 

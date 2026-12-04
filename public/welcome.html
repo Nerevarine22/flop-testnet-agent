@@ -14,9 +14,10 @@
   <div class="setup-grid"><div class="stage-column">
   <section id="setupPanel" class="panel guide"><div class="step-header"><span class="stage-label" id="stageLabel">Identity</span><progress id="stageProgress" value="1" max="6" aria-label="Current setup step"></progress></div>
     <section id="choose" hidden><h2>Set up your identity</h2>
-      <p>Start with a wallet and DID. Claim 1 test FLOP, use that wallet to pay for a model task, then check whether you can claim 10 FLOP toward the registration stake.</p>
+      <p>Choose how to start. We’ll check your wallet balance and look for an existing agent before registration.</p>
       <div class="identity-options"><button class="choice" id="fresh">Create an identity<span>Generate a new DID and matching wallet on this device.</span></button>
-      <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button></div>
+      <button class="choice" id="fromDid">Restore an identity<span>Use a wallet backup or an existing TechnoCore DID.</span></button>
+      <button class="choice" id="fromWallet">I already have a FLOP wallet<span>Start with your public address. No DID required.</span></button></div>
     </section>
     <form id="newWallet" hidden><h2>Protect your new wallet</h2><p>Choose a password to encrypt the wallet on this device. Keep it somewhere safe for signing and recovery.</p>
       <label for="pass">New password</label><input id="pass" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
@@ -32,22 +33,22 @@
       <button class="back" type="submit">Derive wallet address</button><button class="back" type="button">Back</button></form></section>
     <form id="importWallet" hidden><h2 id="importTitle">Connect an existing wallet</h2><p id="importHelp"></p>
       <label for="address">Public SS58 address</label><input id="address" autocomplete="off" spellcheck="false">
-      <label for="did">DID (optional)</label><input id="did" autocomplete="off" spellcheck="false" placeholder="did:flop:… or did:key:…">
+      <div id="importDidInfo" hidden><label for="did">Connected DID</label><input id="did" readonly></div>
+      <button id="useBackup" type="button" class="quiet" hidden>Use a wallet backup instead</button>
       <label id="importOption" hidden><input type="checkbox" id="withPhrase"> Enable local signing</label>
       <fieldset id="phraseFields" hidden disabled><legend>Wallet signing key</legend>
         <p>Your browser checks the address and encrypts the key before saving it locally. Store the original recovery words separately.</p>
-        <label for="seedWords">Substrate mnemonic or Ed25519 seed (64 hex digits)</label><input id="seedWords" type="password" required maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <label for="seedWords">Substrate mnemonic or 32-byte hex seed</label><input id="seedWords" type="password" required maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="none">
         <details><summary>Add a derivation path</summary>
           <label for="seedPath">Account derivation path</label><input id="seedPath" type="password" maxlength="256" autocomplete="off" placeholder="//0"></details>
         <label for="importPassword">New backup password</label><input id="importPassword" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters">
         <label for="importRepeat">Confirm password</label><input id="importRepeat" type="password" required autocomplete="new-password">
       </fieldset>
-      <button class="primary">Connect wallet</button><button class="back" type="button">Back</button></form>
+      <button class="primary" id="connectWallet">Connect wallet</button><button class="back" type="button">Back</button></form>
     <section id="owner" hidden><h2>Check your wallet</h2><p>Check your finalized balance and look for an existing agent profile.</p>
-      <small>Testnet wallet address</small><code id="ownerAddress"></code><a class="quiet" href="#backup">Back up this wallet</a><details id="didInfo" hidden><summary>View agent DID</summary><code id="walletDid"></code></details>
+      <small>Testnet wallet address</small><code id="ownerAddress"></code><p id="walletType"></p><a class="quiet" href="#backup">Wallet recovery</a><details id="didInfo" hidden><summary>View local DID</summary><code id="walletDid"></code></details>
 
-      <button id="inspect" class="primary">Check balance and profile</button>
-      <button id="addSigner" class="back" hidden>Connect a signing key</button></section>
+      <button id="inspect" class="primary">Check balance and profile</button></section>
     <section id="funding" hidden>
       <h2 id="fundingTitle"></h2>
       <div class="balance-row"><span>Available balance</span><strong id="fundingSummary"></strong></div>
@@ -89,6 +90,7 @@
       <details><summary>Enter a block hash from FLOPScan</summary><label for="block">Finalized block hash</label><input id="block" placeholder="0x…" spellcheck="false"><button id="lookup" class="back">Check block</button></details><a class="quiet" href="https://testnet.flopscan.io/" target="_blank" rel="noreferrer">Open FLOPScan ↗</a></div>
       <a class="next-action" href="/agent">View my agent</a>
       <a class="primary next-action" href="/workspace">Open broker requests</a></section>
+    <button id="addSigner" class="back" hidden>Connect a signing key</button>
 
   </section>
   <section id="walletTools" class="guide panel" hidden>

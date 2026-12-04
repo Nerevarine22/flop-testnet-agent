@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, linkSync, unlinkSyn
 import { randomUUID } from 'node:crypto';
 import { Keyring } from '@polkadot/keyring';
 import { cryptoWaitReady, decodeAddress, base58Decode } from '@polkadot/util-crypto';
-import { identity } from './identity.mjs';
+import { ed25519Did, identity } from './identity.mjs';
 import { chain } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 
@@ -16,9 +16,14 @@ export function selectedWallet() {
   if (saved.address && process.env.FLOP_ADDRESS && process.env.FLOP_ADDRESS !== saved.address)
     throw new Refusal("Two different wallet addresses are configured. Check the local profile.");
   const address = process.env.FLOP_ADDRESS || saved.address || '';
-  const imported = existsSync(importedFile) && JSON.parse(readFileSync(importedFile, 'utf8')).address === address;
-  return { address, did: process.env.FLOP_DID || saved.localDid || '',
-    keyfile: process.env.FLOP_KEYSTORE || (saved.encoded ? walletFile : imported ? importedFile : '') };
+  const imported = existsSync(importedFile) ? JSON.parse(readFileSync(importedFile, 'utf8')) : null;
+  const signer = saved.encoded ? saved : imported?.address === address ? imported : null;
+  // An SS58 address by itself does not identify the signing algorithm.
+  const keyType = signer?.encoding?.content?.[1];
+  const did = process.env.FLOP_DID || saved.localDid ||
+    (keyType === 'ed25519' ? ed25519Did(decodeAddress(address)) : '');
+  return { address, did, keyType,
+    keyfile: process.env.FLOP_KEYSTORE || (saved.encoded ? walletFile : signer ? importedFile : '') };
 }
 
 function checkedBackup(json, address) {

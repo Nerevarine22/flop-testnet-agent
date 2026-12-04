@@ -3,6 +3,8 @@ const views = ['choose', 'newWallet', 'deriveWallet', 'importWallet', 'owner', '
 let state, preview, importingDid = false, busy = false;
 function show(view, step) {
   for (const id of views) el(id).hidden = id !== view;
+  el('addSigner').hidden = !state.address || !state.phraseImport || state.signer !== 'external' ||
+    !['owner', 'funding', 'profile', 'result'].includes(view) || Boolean(state.record);
   el('stageLabel').textContent = 'Step ' + (step + 1) + ' of 6';
   el('stageProgress').value = step + 1;
   document.querySelectorAll('.steps li').forEach((node, i) => {
@@ -80,10 +82,10 @@ async function load(resume = false) {
   el('railTitle').textContent = tool ? 'Connected wallet' : 'Setup path';
   el('walletContext').hidden = !tool;
   el('toolAddress').textContent = state.address;
-  el('toolSigner').textContent = state.signer === 'external' ? 'External signer' : 'Local signer';
+  el('toolSigner').textContent = state.signer === 'external' ? 'External signer' : 'Local signer' + (state.keyType ? ' · ' + state.keyType : '');
   el('pageTitle').textContent = tool === 'backup' ? 'Recovery files' : tool ? 'Testnet faucet' : 'Agent setup';
   el('pageIntro').textContent = tool === 'backup' ? 'Save a recovery file for this wallet on your device.' : tool ?
-    'Request test tokens for the connected wallet and track your transfer.' : 'Create your identity and register an agent on FLOP Testnet.';
+    'Request test tokens for the connected wallet and track your transfer.' : 'Connect a wallet and register an agent on FLOP Testnet.';
   el('faucetPrompt').textContent = "Check the FLOP Testnet faucet rules for wallet " + state.address + " using npm run faucet" +
     (state.faucetProfile ? " with --profile pointing to " + state.faucetProfile : " for the active profile") +
     ". Show the eligible grant. Submit one claim after my approval and check finality.";
@@ -91,7 +93,7 @@ async function load(resume = false) {
   el('download').hidden = !state.wizardKey;
   el('backupHint').hidden = state.wizardKey;
   el('agentFaucet').hidden = tool !== 'agentFaucet';
-  el('exportSeed').hidden = !state.wizardKey || !state.did?.startsWith('did:key:z6Mk');
+  el('exportSeed').hidden = !state.wizardKey || state.keyType === 'sr25519' || !state.did?.startsWith('did:key:z6Mk');
   if (tool) {
     el('notice').textContent = '';
     el('resume').hidden = true;
@@ -102,13 +104,14 @@ async function load(resume = false) {
   if (!state.address) {
     show('choose', 0);
     el('fresh').hidden = Boolean(state.did);
+    el('fromWallet').hidden = Boolean(state.did?.startsWith('did:key:'));
     el('fromDid').hidden = Boolean(state.did && !state.did.startsWith('did:key:'));
     if (location.hash === '#agentFaucet' || location.hash === '#backup') el('notice').textContent = 'Connect an identity to use this wallet tool.';
     return;
   }
   show('owner', 0);
   el('ownerAddress').textContent = state.address;
-  el('addSigner').hidden = !state.phraseImport || state.signer !== 'external';
+  el('walletType').textContent = signerDescription();
   el('didInfo').hidden = !state.did;
   el('walletDid').textContent = state.did;
   if (location.hash === '#funding' || (resume === true && !location.hash)) {
@@ -250,16 +253,28 @@ async function inspect() {
     el('funds').textContent = "Wallet balance · " + data.free + " test FLOP.";
   }
 }
+function signerDescription() {
+  if (state.keyType === 'ed25519') return 'Ed25519 wallet connected. View your local DID under My agent.';
+  if (state.keyType === 'sr25519') return 'Sr25519 wallet connected. You can register without a TechnoCore DID.';
+  return state.signer === 'external' ? 'Public address only. Add a signer when you need to authorize a transaction.' : '';
+}
 function openImport(derivedAddress = '') {
   importingDid = Boolean(derivedAddress);
+  const walletOnly = !importingDid && !state.address;
   el('importWallet').reset();
+  if (walletOnly) {
+    el('importTitle').textContent = 'Connect your FLOP wallet';
+    el('importHelp').textContent = 'Enter your public SS58 address to check your balance and agent profile. You can add signing access now or later. An Ed25519 signer provides a local DID automatically. Sr25519 wallets can register directly.';
+  } else {
+    el('importTitle').textContent = importingDid ? "Review the address for your DID" : "Connect your signing key";
+    el('importHelp').textContent = importingDid
+      ? "Check the address. Add the matching key for signing, or clear the signing option for read-only access."
+      : "Enter the key for the address shown. Your browser will verify the match.";
+  }
   show('importWallet', 0);
-  el('importTitle').textContent = importingDid ? "Review the address for your DID" : "Connect your signing key";
-  el('importHelp').textContent = importingDid
-    ? "Check the address. Add the matching key for signing, or clear the signing option for read-only access."
-    : "Enter the key for the address shown. Your browser will verify the match.";
   el('did').value = importingDid ? el('sourceDid').value.trim() : state.did || '';
-  el('did').readOnly = importingDid || Boolean(state.address || state.did);
+  el('importDidInfo').hidden = !el('did').value;
+  el('useBackup').hidden = !walletOnly || Boolean(state.did);
   el('address').value = derivedAddress || state.address || '';
   el('address').readOnly = importingDid || Boolean(state.address);
   el('withPhrase').checked = Boolean(state.address || (importingDid && state.phraseImport));
@@ -269,7 +284,8 @@ function openImport(derivedAddress = '') {
 function togglePhrase() {
   const enabled = el('withPhrase').checked;
   el('phraseFields').hidden = el('phraseFields').disabled = !enabled;
-  el('address').required = enabled;
+  el('address').required = enabled || !state.did?.startsWith('did:flop:');
+  el('connectWallet').textContent = enabled ? 'Connect wallet' : 'Check wallet and profile';
   if (!enabled) clearSecrets();
 }
 function clearSecrets() {
@@ -278,7 +294,9 @@ function clearSecrets() {
 window.addEventListener('pagehide', clearSecrets);
 el('withPhrase').onchange = togglePhrase;
 el('addSigner').onclick = () => openImport();
-el('fromDid').onclick = () => {
+el('fromWallet').onclick = () => openImport();
+el('useBackup').onclick = el('fromDid').onclick = () => {
+  clearSecrets();
   el('restoreBackup').reset();
   el('sourceDid').value = state.did || '';
   el('sourceDid').readOnly = Boolean(state.did);
@@ -307,20 +325,22 @@ el('restoreBackup').onsubmit = e => { e.preventDefault(); run("Checking the back
       pair = ring.createFromUri('0x' + json.seed.replace(/^0x/i, ''));
       keyfile = pair.toJson(password);
     } else {
-      if (json.encoding?.version !== '3' || JSON.stringify(json.encoding.content) !== '["pkcs8","ed25519"]' ||
+      if (json.encoding?.version !== '3' || json.encoding.content?.[0] !== 'pkcs8' ||
+        !['ed25519','sr25519'].includes(json.encoding.content[1]) ||
         JSON.stringify(json.encoding.type) !== '["scrypt","xsalsa20-poly1305"]' || typeof json.encoded !== 'string') throw Error();
       pair = ring.addFromJson(json);
       pair.decodePkcs8(password);
       keyfile = { address: pair.address, encoded: json.encoded, encoding: json.encoding, meta: {} };
     }
     const proof = window.crypto.getRandomValues(new Uint8Array(32));
+    const verify = pair.type === 'sr25519' ? crypto.sr25519Verify : crypto.ed25519Verify;
     if (!window.polkadotUtil.u8aEq(crypto.decodeAddress(json.address), pair.publicKey) ||
-        !crypto.ed25519Verify(proof, pair.sign(proof), pair.publicKey)) throw Error();
+        !verify(proof, pair.sign(proof), pair.publicKey)) throw Error();
     address = pair.address;
-    did = 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey));
+    did = pair.type === 'ed25519' ? 'did:key:z' + crypto.base58Encode(window.polkadotUtil.u8aConcat([0xed, 0x01], pair.publicKey)) : '';
   } catch (error) {
     if (error instanceof RangeError && el('restorePassword').value.length < 8) throw Error("Choose a local wallet password of at least 8 characters.");
-    throw Error("Could not unlock this Ed25519 backup. Check the file and password.");
+    throw Error("Could not unlock this wallet. Check the file, address and password.");
   } finally {
     pair?.lock();
     el('restorePassword').value = '';
@@ -329,7 +349,8 @@ el('restoreBackup').onsubmit = e => { e.preventDefault(); run("Checking the back
   await action('wallet', { mode: 'existing', did, address, keyfile });
   el('restoreBackup').reset();
   await load();
-  el('notice').textContent = "Wallet restored. Compare the address with your original wallet.";
+  await inspect();
+  el('notice').textContent = signerDescription();
 }); };
 async function walletCrypto() {
   for (const [lib, globalName] of [['util','polkadotUtil'],['util-crypto','polkadotUtilCrypto'],['keyring','polkadotKeyring']]) {
@@ -350,13 +371,13 @@ async function encryptedImport(address) {
   const crypto = await walletCrypto();
   const phrase = el('seedWords').value.trim().normalize('NFKD').replace(/\s+/g, ' ');
   const rawSeed = /^(?:0x)?[0-9a-f]{64}$/i.test(phrase);
-  if (!rawSeed && !crypto.mnemonicValidate(phrase)) throw Error("Check your recovery words or enter a 32-byte hexadecimal Ed25519 seed.");
+  if (!rawSeed && !crypto.mnemonicValidate(phrase)) throw Error("Check your recovery words or enter a 32-byte hexadecimal seed.");
   const path = el('seedPath').value.trim();
-  if (path && rawSeed) throw Error("Leave the derivation path empty for a raw Ed25519 seed.");
+  if (path && rawSeed) throw Error("Leave the derivation path empty for a raw seed.");
   if (path && !path.startsWith('/')) throw Error("The derivation path must start with /.");
   let expected;
   try { expected = crypto.decodeAddress(address); } catch { throw Error("Enter the public wallet address to check the key."); }
-  for (const type of (rawSeed || importingDid ? ['ed25519'] : ['sr25519','ed25519'])) {
+  for (const type of (importingDid ? ['ed25519'] : ['sr25519','ed25519'])) {
     let pair;
     try {
       const ring = new window.polkadotKeyring.Keyring({ type, ss58Format: 42 });
@@ -424,9 +445,13 @@ el('importWallet').onsubmit = e => { e.preventDefault(); run("Connecting your wa
     try { keyfile = await encryptedImport(address); } finally { clearSecrets(); }
     if (state.address) await action('signer', { address, keyfile });
     else await action('wallet', { mode: 'existing', address, did: el('did').value, keyfile });
-    history.replaceState(null, '', '/');
+    if (location.hash === '#signer') {
+      history.replaceState(null, '', '/');
+      return;
+    }
     await load();
-    el('notice').textContent = "Encrypted signer saved. Use your local password to authorize a signature.";
+    await inspect();
+    el('notice').textContent = signerDescription();
     return;
   }
   await action('wallet', { mode: 'existing', address, did: el('did').value });

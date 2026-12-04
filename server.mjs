@@ -85,7 +85,7 @@ async function action(path, data) {
   if (path === '/api/orders/finalize') return orders.finish(data);
   if (path.startsWith('/api/setup/')) {
     const result = await wizard(path.slice('/api/setup/'.length), data);
-    if (path === '/api/setup/wallet') ({ address, did } = selectedWallet());
+    if (path === '/api/setup/wallet' || path === '/api/setup/signer') ({ address, did } = selectedWallet());
     return result;
   }
   if (path === '/api/quote') {
