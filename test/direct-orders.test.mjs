@@ -6,13 +6,21 @@ import { join } from 'node:path';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { checkDirect, directInput } from '../direct-network.mjs';
 import { createOrders } from '../direct-orders.mjs';
-import { guardedRuntime, describeFailure, guardEstimate } from '../wallet-guard.mjs';
+import { FinalizedTransactionError } from '@flop-labs/sdk';
+import { guardedRuntime, describeFailure, guardEstimate, rejectedOpening } from '../wallet-guard.mjs';
 
 const key = new Uint8Array(32).fill(9), address = encodeAddress(key);
 const miner = encodeAddress(new Uint8Array(32).fill(3));
 const task = { miner, model: 'fixture/test', endpoint: 'https://miner.example.org', prompt: 'Summarize my notes.', cap: '0.02' };
 const channelId = '0x' + 'ab'.repeat(32);
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('only a finalized failure of the signed opening proves rejection', () => {
+  const error = new FinalizedTransactionError('failed', '0x01', '0x02');
+  assert.deepEqual(rejectedOpening(error, '0x01'), { phase: 'rejected', block: '0x02', failedTx: '0x01' });
+  assert.equal(rejectedOpening(error, '0x03'), undefined);
+  assert.equal(rejectedOpening(new Error('unknown'), '0x01'), undefined);
+});
 
 test('wallet guard permits one opening only and blocks SDK paid recovery', async () => {
   const stages = [];

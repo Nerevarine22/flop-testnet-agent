@@ -1,3 +1,4 @@
+import { computeChannel, FinalizedTransactionError } from '@flop-labs/sdk';
 import { Refusal } from './gateway.mjs';
 import { formatRaw } from './chain.mjs';
 
@@ -49,7 +50,16 @@ export function guardedRuntime(rt, open, save) {
   };
 }
 
+export function rejectedOpening(error, openingTx) {
+  if (error instanceof FinalizedTransactionError && openingTx && error.txHash === openingTx && error.blockHash)
+    return { phase: 'rejected', block: error.blockHash, failedTx: openingTx };
+}
+
 export function describeFailure(error, stage) {
+  if (error instanceof computeChannel.FeeMultiplierExceededError) {
+    const format = computeChannel.formatFeeMultiplier;
+    return `Network fee multiplier ${format(error.multiplierRaw)} exceeds the SDK limit of ${format(error.maxMultiplierRaw)}. No channel was opened. Try again when fees fall.`;
+  }
   if (error instanceof Refusal) return error.message;
   const messages = [];
   const visit = (e, depth) => {

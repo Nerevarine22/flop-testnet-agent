@@ -6,8 +6,8 @@ import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
 import { walletRoutes, rankMiners } from './wallet-offers.mjs';
-import { guardedRuntime, guardEstimate, normalFee } from './wallet-guard.mjs';
-// SDK 0.14.0 accepts a runtime but does not re-export its factory.
+import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
+// SDK 0.16.0 accepts a runtime but does not re-export its factory.
 const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
 const same = computeChannel.sameSessionAccount;
 const hex = bytes => '0x' + Buffer.from(bytes).toString('hex');
@@ -178,6 +178,7 @@ export async function performDirect(order, pair, save) {
   order = { ...order, ...route };
   await probe(order.endpoint);
   const api = await signingChain();
+  let openingTx;
   try {
     const opts = options(order, api, { address: order.address });
     let prepared;
@@ -186,7 +187,8 @@ export async function performDirect(order, pair, save) {
       const fee = (await tx.paymentInfo(order.address)).partialFee;
       guardEstimate(fee, order.feeCeiling);
       await tx.signAsync(pair);
-      save({ startBlock: prepared.startBlock, channelId: prepared.channelId, openingTx: tx.hash.toHex(),
+      openingTx = tx.hash.toHex();
+      save({ startBlock: prepared.startBlock, channelId: prepared.channelId, openingTx,
         phase: 'opening', stage: 'opening' });
       pair.lock();
       return tx;
@@ -211,9 +213,10 @@ export async function performDirect(order, pair, save) {
     save({ phase: 'checking', reply: result.reply, settlementTx: result.settleTx,
       challengeEnd: result.settlement.challengeEnd?.toString() || null });
   } catch (e) {
-    if (e.cause?.code === 'TRANSACTION_FINALIZED_FAILED' &&
-        e.message.startsWith('open submission outcome unknown') && e.cause.blockHash && e.cause.txHash) {
-      save({ phase: 'rejected', block: e.cause.blockHash, failedTx: e.cause.txHash });
+    if (!openingTx && e.cause instanceof Refusal) throw e.cause;
+    const rejected = rejectedOpening(e, openingTx);
+    if (rejected) {
+      save(rejected);
       return;
     }
     throw e;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
+import { computeChannel } from '@flop-labs/sdk';
 import { eligibleRoutes, findWalletOffer, rankMiners } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
 
@@ -48,6 +49,16 @@ test('automatic selection skips an invalid offer and ignores client routing fiel
   assert.equal(task.endpoint, 'relay');
   assert.equal(task.prompt, 'Explain finality.');
   assert.equal(task.address, payer);
+});
+
+test('network-wide SDK fee limit stops discovery after one preview', async () => {
+  let previews = 0;
+  const route = { validUntil: Date.now() + 60000 };
+  await assert.rejects(findWalletOffer(input, payer, async () => {
+    previews++;
+    throw new computeChannel.FeeMultiplierExceededError(51n * 10n ** 18n, 50n * 10n ** 18n);
+  }, async () => [route, route]), /51x exceeds the SDK limit of 50x/);
+  assert.equal(previews, 1);
 });
 
 test('invalid budgets stop before discovery and high fees surface without submission', async () => {

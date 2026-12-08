@@ -1,6 +1,8 @@
 import { decodeAddress } from '@polkadot/util-crypto';
 import { capRaw, Refusal } from './gateway.mjs';
 import { profile } from './chain.mjs';
+import { computeChannel } from '@flop-labs/sdk';
+import { describeFailure } from './wallet-guard.mjs';
 
 const relay = 'https://chat.flop.network/api';
 const hash = /^0x[0-9a-f]{64}$/i;
@@ -106,6 +108,7 @@ export async function findWalletOffer(input, address, preview, discover = ranked
       const details = await preview(task);
       return { task, details };
     } catch (error) {
+      if (error instanceof computeChannel.FeeMultiplierExceededError) throw new Refusal(describeFailure(error));
       if (error instanceof Refusal) lastReason = error.message;
       if (error instanceof Refusal && typeof error.openingFee === 'bigint' &&
           (!costError || error.openingFee < costError.openingFee)) costError = error;
