@@ -73,6 +73,9 @@ function renderNetwork({ profiles, balance, vouchers, block, explorerBalance }) 
     const line = document.createElement('div');
     line.className = 'registered-agent';
     line.append(element('h3', profile.name), element('small', profile.status), element('code', profile.did));
+    if (profile.stake != null) line.append(element('p', 'Reserved stake · ' + profile.stake + ' FLOP'));
+    if (profile.status === 'Pending') line.append(element('p', 'Awaiting network verification. No repeat registration needed.'));
+    if (profile.verified != null) line.append(element('small', profile.verified ? 'Authority verified' : 'Not verified by authority'));
     identities.append(line);
   }
   const source = field('agentBlock');

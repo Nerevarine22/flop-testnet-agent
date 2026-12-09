@@ -21,6 +21,7 @@ function orderStatus(r) {
   if (r.networkState === 'Closed') return 'Channel closed · locating the final event';
   if (r.networkState === 'Open' && !r.running && r.stage === 'session' && !r.reply)
     return 'Session handshake failed · task not sent · escrow locked';
+  if (r.closePending || r.stage === 'reconciling') return 'Reply verified · checking finalized settlement';
   if (r.running && stages[r.stage]) return stages[r.stage];
   if (r.networkState === 'Open' && !r.running && !r.reply) return 'No verified reply · escrow locked';
   return phases[r.phase];
@@ -209,7 +210,7 @@ function addNextStep(article, r) {
   } else if (r.finalizeFee && !r.running && !r.finalizeAttempt) {
     article.append(node('p', "Review the proposed channel action and network fee before signing."));
   } else {
-    article.append(node('p', "Your reply is saved. Keep the server running while the app checks settlement. You can also check manually."));
+    article.append(node('p', "Your reply is saved. The miner payment counts toward a refill only after it finalizes. Keep this page open to check the original channel automatically. Do not order again."));
   }
 }
 function draw() {

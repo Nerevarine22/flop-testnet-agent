@@ -1,6 +1,9 @@
+import { D10_AGENT_CLAIM_PATH } from '@flop-labs/sdk';
 import { profile } from './chain.mjs';
 
-const endpoint = profile.faucet + '/v1/testnet/agent-claims';
+// SDK 0.17 polls in memory. Persist the receipt between calls so a restart
+// only needs a status read and never a new signed request.
+const endpoint = profile.faucet + D10_AGENT_CLAIM_PATH;
 const validReceipt = value => typeof value === 'string' && /^0x[0-9a-f]{32}$/.test(value);
 const retryTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
   ? new Date(value).toISOString() : undefined;
@@ -20,22 +23,27 @@ export async function queueRequest(row, request = fetch) {
         body: JSON.stringify({ address, nonce, signature, async: true })
       }
     });
-    const data = await response.json();
-    const seconds = Number(response.headers.get('Retry-After'));
+    const header = response.headers.get('Retry-After');
+    const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1000);
     const retry = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds : 0;
+    if (poll && response.status === 429) {
+      await response.body?.cancel();
+      return { receipt: row.receipt, retryAfterSeconds: retry || 3, detail: 'Status service rate limited.' };
+    }
+    const data = await response.json();
     if (response.status === 202 && data.success === false && data.status === 'pending' &&
         validReceipt(data.receipt) && (!poll || data.receipt === row.receipt)) {
-      return { receipt: data.receipt, retryAfterSeconds: retry || 5 };
+      return { receipt: data.receipt, retryAfterSeconds: retry || 3 };
     }
-    if (poll && (response.status === 429 || (response.status === 503 && data.queue === 'busy')))
-      return { receipt: row.receipt, retryAfterSeconds: retry || 5, detail: 'Status service busy.' };
-    if (response.status === 200 && data.success === true && ['included', 'finalized'].includes(data.status) &&
+    if (poll && response.status === 503 && data.queue === 'busy')
+      return { receipt: row.receipt, retryAfterSeconds: retry || 3, detail: 'Status service busy.' };
+    if (response.status === 200 && data.success === true && (['included', 'finalized'].includes(data.status) || (!poll && data.status == null)) &&
         Number.isSafeInteger(data.amount) && data.amount > 0 && /^0x[0-9a-f]{64}$/i.test(data.txHash) &&
         (!data.address || data.address === address) && (!data.receipt || data.receipt === row.receipt))
-      return { success: true, transferStatus: data.status, amount: data.amount, txHash: data.txHash };
+      return { success: true, transferStatus: data.status ?? 'accepted', amount: data.amount, txHash: data.txHash };
     if (data.success === false && ((!poll && response.status >= 400 && response.status < 500 &&
         response.status !== 408 && data.reason !== 'nonce_reused') ||
-        (!poll && response.status >= 500 && ['faucet_busy', 'signing_held', 'transfer_preparation_failed'].includes(data.reason)) ||
+        (!poll && response.status >= 500 && ['faucet_busy', 'signing_held', 'transfer_failed', 'transfer_preparation_failed'].includes(data.reason)) ||
         (response.status === 502 && data.reason === 'transfer_failed'))) {
       return { outcome: 'refused', reason: typeof data.reason === 'string' && /^[a-z_]{1,60}$/.test(data.reason)
         ? data.reason.replaceAll('_', ' ') : 'Claim declined.',

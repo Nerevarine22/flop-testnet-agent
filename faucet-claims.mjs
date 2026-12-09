@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { claimTestnetAgentFunds, d10AgentClaimMessage } from '@flop-labs/sdk';
+import { claimTestnetAgentFunds, d10AgentClaimMessage, D10_AGENT_CLAIM_PATH } from '@flop-labs/sdk';
 import { decodeAddress } from '@polkadot/util-crypto';
 import { chain, formatRaw, genesis, profile } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
@@ -22,7 +22,7 @@ export async function faucetRules() {
   const [chain, limits] = await Promise.all([read('/chain'), read('/limits')]);
   const agent = limits.faucet?.agent;
   if (chain.network !== 'testnet' || chain.genesisHash !== genesis || limits.network !== 'testnet' ||
-      limits.claimService?.genesisHash !== genesis || agent?.claimPath !== '/v1/testnet/agent-claims')
+      limits.claimService?.genesisHash !== genesis || agent?.claimPath !== D10_AGENT_CLAIM_PATH)
     throw new Refusal("The faucet could not confirm FLOP Testnet.");
   const queue = agent.queue;
   const indexerReady = limits.claimService.indexerReady !== false;
@@ -118,7 +118,10 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     if (checking && !row.receipt && (!result.success || (row.txHash && result.txHash !== row.txHash))) {
       return { ...summary(row), detail: result.reason || result.error || "Status is still unconfirmed." };
     }
-    const status = result.success ? (result.transferStatus || 'accepted') : result.outcome === 'refused' ? 'refused' : 'unknown';
+    // Even a finalized response from the queue must match the canonical transfer.
+    const reported = result.transferStatus || 'accepted';
+    const status = result.success ? (row.asyncClaims && reported === 'finalized' ? 'included' : reported)
+      : result.outcome === 'refused' ? 'refused' : 'unknown';
     const updated = { ...row, status, txHash: result.txHash, amount: result.amount,
       detail: result.reason || result.error, nextAt: result.nextEligibleAt || result.nextFreeAt ||
         (result.retryAfterSeconds > 0 ? new Date(Date.now() + result.retryAfterSeconds * 1000).toISOString() : undefined) };

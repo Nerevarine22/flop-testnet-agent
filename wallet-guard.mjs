@@ -39,7 +39,14 @@ export function guardedRuntime(rt, open, save) {
       save({ stage: 'inference' });
       return result;
     },
-    close: stage('settlement', rt.close),
+    async close(...args) {
+      // SDK 0.17 can wait for finality after the miner accepts /session/close.
+      // Persist the handoff before I/O. A crash or timeout must not replay it.
+      save({ stage: 'settlement', closePending: true });
+      const result = await rt.close(...args);
+      if (result === null) save({ closePending: false });
+      return result;
+    },
     markVerified() { verified = true; },
     pause() {
       // With a signed offer the SDK only polls here before verification

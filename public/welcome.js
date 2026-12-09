@@ -56,7 +56,17 @@ async function run(message, fn) {
     if (location.hash !== hash) routeChanged();
   }
 }
-function terminal(record) {
+function profileFacts(profile) {
+  return [['Network status', profile.status], ['Reserved stake', profile.stake == null ? 'Unavailable' : profile.stake + ' FLOP'],
+    ['Authority verification', profile.verified == null ? 'Unavailable' : profile.verified ? 'Verified' : 'Not verified']];
+}
+function profileExplanation(profiles) {
+  if (profiles.some(p => p.status === 'Pending'))
+    return 'Registration confirmed. Network verification is pending. Only a network authority can verify the agent. You do not need to register again.';
+  if (profiles.length && profiles.every(p => p.status === 'Active')) return 'Your agent is active on Testnet.';
+  return 'Registration confirmed. Check the current network status below before continuing.';
+}
+async function terminal(record) {
   const ok = record.outcome === 'registered', failed = record.outcome === 'failed';
   show('result', ok ? 5 : 4);
   el('resultTitle').textContent = ok ? "Agent registered" : failed ? "Registration declined" : "Waiting for network finality";
@@ -68,6 +78,19 @@ function terminal(record) {
   if (record.block) facts.push(["Block", record.block]);
   rows('outcome', facts);
   el('tracking').hidden = ok || failed;
+  el('refreshProfile').hidden = !ok;
+  if (ok) {
+    state.record = record;
+    let profile;
+    try {
+      const data = await action('inspect');
+      profile = data.profiles.find(p => p.id === record.id && p.did === record.did);
+    } catch { /* Retain finalized registration evidence when RPC is unavailable. */ }
+    if (profile) {
+      rows('outcome', [...facts, ...profileFacts(profile)]);
+      el('explanation').textContent = profileExplanation([profile]);
+    } else el('explanation').textContent = 'Registration confirmed. Current network status unavailable. Refresh to check verification.';
+  }
   el('resultTitle').classList.toggle('pending-state', !ok && !failed);
 }
 async function load(resume = false) {
@@ -234,14 +257,18 @@ async function funding(available, target, includesFee) {
   el('fundingTarget').textContent = "Registration requires 10 FLOP for the stake, a minimum remaining balance and the network fee. " + registrationGap(available, target, includesFee);
   el('refreshFunding').textContent = step === 2 ? "Refresh status" : "Check balance";
 }
+function showProfiles(profiles) {
+  show('result', 5);
+  el('resultTitle').textContent = "Agent profile found";
+  el('refreshProfile').hidden = false;
+  el('explanation').textContent = profileExplanation(profiles);
+  rows('outcome', [["Wallet", state.address], ...profiles.flatMap(p => [["Agent name", p.name], ["Agent DID", p.did], ...profileFacts(p)])]);
+  el('tracking').hidden = true;
+}
 async function inspect() {
   const data = await action('inspect');
   if (data.profiles.length) {
-    show('result', 5);
-    el('resultTitle').textContent = "Agent profile found";
-    el('explanation').textContent = "This wallet already owns a registered agent. You can open the workspace.";
-    rows('outcome', [["Wallet", state.address], ...data.profiles.flatMap(p => [["Agent name", p.name], ["Agent DID", p.did], ["Network status", p.status]])]);
-    el('tracking').hidden = true;
+    showProfiles(data.profiles);
   } else if (data.needsTopUp || (data.needsTopUp === undefined && data.free === '0')) {
     await funding(data.available ?? data.free, data.minimum, false);
   } else if (data.needsTopUp === undefined) {
@@ -497,7 +524,7 @@ el('sign').onsubmit = e => { e.preventDefault(); run("Signing and submitting onc
   const data = { id: preview.id, confirm: el('consent').checked, password: el('unlock').value, keyfile };
   el('sign').reset();
   el('sign').hidden = true;
-  try { terminal(await action('submit', data)); }
+  try { await terminal(await action('submit', data)); }
   catch (error) {
     await load();
     if (!state.record) throw error;
@@ -505,9 +532,15 @@ el('sign').onsubmit = e => { e.preventDefault(); run("Signing and submitting onc
 }); };
 async function check(block) {
   const record = await action('check', { block });
-  terminal(record);
+  await terminal(record);
   if (record.outcome === 'unknown') el('notice').textContent = "No confirmation in the blocks checked. Check again later or enter a block hash from the explorer.";
 }
+el('refreshProfile').onclick = () => run('Checking finalized agent status…', async () => {
+  if (state.record?.outcome === 'registered') return terminal(state.record);
+  const data = await action('inspect');
+  if (!data.profiles.length) throw Error('Agent lookup unavailable. Refresh before continuing.');
+  showProfiles(data.profiles);
+});
 el('check').onclick = () => run("Checking finalized blocks…", () => check(''));
 el('lookup').onclick = () => run("Checking the block…", () => check(el('block').value.trim()));
 el('resume').onclick = () => run("Reading local settings…", () => load(true));

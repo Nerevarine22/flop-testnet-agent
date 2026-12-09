@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { d10AgentClaimMessage } from '@flop-labs/sdk';
+import { queueRequest } from '../faucet-queue.mjs';
 import { createFaucetClaims, finalizedGrant } from '../faucet-claims.mjs';
 
 const publicKey = new Uint8Array(32).fill(11), address = encodeAddress(publicKey);
@@ -67,7 +68,7 @@ test('async claim survives restart, honors Retry-After and never resubmits durin
       assert.equal(init.body, undefined);
       polls++;
       if (polls === 1) return Response.json({ queue: 'busy' }, { status: 503, headers: { 'Retry-After': '3' } });
-      return Response.json({ success: true, status: 'included', txHash, amount: 1 });
+      return Response.json({ success: true, status: 'finalized', txHash, amount: 1 });
     }, verify: async () => ({ confirmedAt: Date.now(), blockHash: 'block' }) };
   const service = createFaucetClaims(dir, deps);
   const draft = await service.preview();
@@ -201,4 +202,21 @@ test('changed faucet terms or a different signing key prevent submission', async
   await assert.rejects(ui.preview()); open = true;
   await assert.rejects(ui.submit({ ...await ui.preview(), confirm: true }), /wallet address/);
   assert.equal(ui.current(address), null);
+});
+
+test('rate-limited receipt checks accept HTTP dates without parsing or echoing proxy HTML', async t => {
+  const now = 1750000000000;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const receipt = '0x' + '12'.repeat(16);
+  const result = await queueRequest({ receipt }, async (url, init) => {
+    assert.ok(url.endsWith('/status'));
+    assert.equal(init.method, 'GET');
+    assert.equal(init.body, undefined);
+    return new Response('<html>proxy error</html>', {
+      status: 429, headers: { 'Retry-After': new Date(now + 9000).toUTCString() }
+    });
+  });
+  assert.equal(result.receipt, receipt);
+  assert.equal(result.retryAfterSeconds, 9);
+  assert.doesNotMatch(result.detail, /html/);
 });

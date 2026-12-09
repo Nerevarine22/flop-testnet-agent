@@ -1,8 +1,12 @@
+import { formatRaw } from './chain.mjs';
+
 export async function profilesAt(view, address) {
   const ids = await view.query.agentIdentity.agentsByOwner(address);
   return Promise.all(Array.from(ids, async id => {
     const agent = (await view.query.agentIdentity.agents(id)).unwrap();
-    return { id: id.toHex(), did: agent.did.didString.toUtf8(), name: agent.name.toUtf8(), status: agent.status.type };
+    return { id: id.toHex(), did: agent.did.didString.toUtf8(), name: agent.name.toUtf8(), status: agent.status.type,
+      stake: agent.stakedAmount == null ? null : formatRaw(agent.stakedAmount),
+      verified: agent.verified?.isTrue ?? null };
   }));
 }
 

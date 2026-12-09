@@ -270,6 +270,28 @@ test('unilateral settlement is pending and requires its own fee confirmation', a
   await assert.rejects(orders.finish({ id, confirm: true, fee: '123' }));
   assert.equal(finalized, 1);
 });
+test('a close handoff remains unpaid until finality and cannot trigger another paid settlement', async () => {
+  const row = { address, miner, channelId, phase: 'unknown', recovery: { claim: {} } };
+  const rt = guardedRuntime({ close: async () => {
+    assert.equal(row.closePending, true);
+    throw new Error('reconciliation pending');
+  } }, () => assert.fail(), patch => Object.assign(row, patch));
+  await assert.rejects(rt.close(), /reconciliation pending/);
+  assert.equal(row.stage, 'settlement');
+  assert.equal(row.evidence, undefined);
+  const ch = { agent: { toU8a: () => key }, miner: { toU8a: () => new Uint8Array(32).fill(3) },
+    state: { type: 'Open' }, openedAt: 100, sla: { maxDuration: 60 } };
+  const api = {
+    rpc: { chain: { getFinalizedHead: async () => 'head', getHeader: async () => ({ number: { toNumber: () => 102 } }) } },
+    at: async () => ({ query: { computeChannel: { channels: async () => ({ isSome: true, unwrap: () => ch }) } } }),
+    tx: { computeChannel: { timeout: () => ({ paymentInfo: async () => ({ partialFee: 1n }) }) } }
+  };
+  const result = await checkDirect(JSON.parse(JSON.stringify(row)), async () => api);
+  assert.equal(result.operation, null);
+  assert.equal(result.networkState, 'Open');
+  assert.equal(result.finalizeFee, null);
+});
+
 test('wrong miner, unfinalized channel or zero budget cannot establish a payment', async () => {
   assert.throws(() => directInput({ ...task, miner: address }, address));
   assert.throws(() => directInput({ ...task, cap: '0' }, address));

@@ -76,13 +76,13 @@ async function account() {
 async function walletState() {
   const api = await chain();
   const head = await api.rpc.chain.getFinalizedHead();
-  return { verified: true, profiles: address ? await profilesAt(await api.at(head), address) : [] };
+  return { verified: true, specVersion: api.runtimeVersion.specVersion.toNumber(), profiles: address ? await profilesAt(await api.at(head), address) : [] };
 }
 async function status() {
   const [network, funds, faucet, models, allowance] = await Promise.allSettled([
     walletState(), address ? balance(address) : null, readJson(profile.faucet + '/limits'), catalog(), key && origin ? account() : null
   ]);
-  return { address, did, origin: base, chainVerified: !!network.value?.verified, profiles: network.value?.profiles ?? null,
+  return { address, did, origin: base, chainVerified: !!network.value?.verified, specVersion: network.value?.specVersion, profiles: network.value?.profiles ?? null,
     balance: funds.value ?? null, faucet: { status: faucet.value?.faucet?.status }, models: models.value ?? [],
     profileDirectory: process.cwd(), credentialConfigured: !!key, allowance: allowance.value ?? null, limit, committed: formatRaw(journal.committed()),
     history: journal.rows.slice(0, 30), pending: journal.rows.some(r => r.pending), csrf };

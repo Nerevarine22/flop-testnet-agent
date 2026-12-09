@@ -8,7 +8,7 @@ import { minerDirectory } from './miner-directory.mjs';
 import { relayCooldown, walletRoutes, rankMiners, escrowText, payoutEscrow, automaticLimit } from './wallet-offers.mjs';
 import { guardedRuntime, guardEstimate, normalFee, rejectedOpening, checkLiveOffer, signOpening } from './wallet-guard.mjs';
 import { relayRuntime } from './relay-session.mjs';
-// SDK 0.16.0 accepts a runtime but does not re-export its factory.
+// SDK 0.17.0 accepts a runtime but does not re-export its factory.
 const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
 const same = computeChannel.sameSessionAccount;
 const hex = bytes => '0x' + Buffer.from(bytes).toString('hex');
@@ -320,7 +320,7 @@ export async function performDirect(order, pair, save) {
           recovery: computeChannel.encodeJournalValue({ receipt, claim }) });
       }
     }, runtime);
-    save({ phase: 'checking', reply: result.reply, settlementTx: result.settleTx,
+    save({ phase: 'checking', stage: 'reconciling', reply: result.reply, settlementTx: result.settleTx,
       challengeEnd: result.settlement.challengeEnd?.toString() || null });
   } catch (e) {
     if (!openingTx && e.cause instanceof Refusal) throw e.cause;
@@ -392,7 +392,7 @@ export async function checkDirect(row, connect = chain) {
   }
   if (networkState === 'Open' && ch.sla) {
     const timeoutBlock = Number(ch.openedAt) + Number(ch.sla.maxDuration) + 1;
-    const operation = height >= timeoutBlock ? 'timeout' : row.recovery?.claim && row.phase === 'unknown' &&
+    const operation = height >= timeoutBlock ? 'timeout' : row.recovery?.claim && row.phase === 'unknown' && !row.closePending &&
       !row.forceAttempt && !row.uncertainSettlement ? 'forceSettle' : null;
     const patch = { ...base, timeoutBlock, operation };
     if (!row.finalizeAttempt) {

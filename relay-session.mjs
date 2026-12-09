@@ -1,7 +1,7 @@
 import { Refusal } from './gateway.mjs';
 
 // The miner authenticates /session/* after FLOP Chat strips the relay prefix.
-// SDK 0.16.0's direct runtime signs the entire URL pathname on JSON POSTs,
+// SDK 0.17.0's direct runtime signs the entire URL pathname on JSON POSTs,
 // but already uses the miner path for /info and /turn. Its fetch is not injectable.
 // Scope normalization to HTTP authentication with the ephemeral session key.
 export function relayRuntime(runtime, { endpoint, miner }) {

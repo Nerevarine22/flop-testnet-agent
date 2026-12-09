@@ -7,6 +7,37 @@ const script = readFileSync(new URL('../public/funding-progress.js', import.meta
 const payment = { miner: 'independent-miner', amount: '0.25', settledAt: 301, txHash: '0x' + 'a'.repeat(64) };
 const confirmed = { submittedAt: 100, confirmedAt: 200 };
 
+test('registered profile refresh distinguishes stake and authority verification from activation', async () => {
+  const nodes = new Map();
+  function element(id) {
+    if (!nodes.has(id)) nodes.set(id, {
+      reset() {}, focus() {}, querySelector: element, classList: { add() {}, remove() {}, toggle() {} },
+      replaceChildren(...children) { this.values = children.map(child => child.textContent); }
+    });
+    return nodes.get(id);
+  }
+  const profile = { id: 'id', did: 'did:flop:fixture', name: 'Example', stake: '10', status: 'Pending', verified: false };
+  const record = { address: 'wallet', id: profile.id, did: profile.did, outcome: 'registered' };
+  const requests = [];
+  await runInNewContext(script, {
+    location: { hash: '' }, window: { addEventListener() {} },
+    document: { getElementById: element, querySelector: element, querySelectorAll: () => [], createElement: () => ({}) },
+    fetch: async path => {
+      requests.push(path);
+      return { ok: true, json: async () => path === '/api/setup' ? { address: 'wallet', record } : { profiles: [profile] } };
+    }
+  });
+  assert.match(element('explanation').textContent, /verification is pending/);
+  assert.ok(element('outcome').values.includes('10 FLOP'));
+  assert.ok(element('outcome').values.includes('Not verified'));
+  profile.status = 'Active';
+  profile.verified = true;
+  await element('refreshProfile').onclick();
+  assert.match(element('explanation').textContent, /active on Testnet/);
+  assert.ok(element('outcome').values.includes('Verified'));
+  assert.deepEqual(requests, ['/api/setup', '/api/setup/inspect', '/api/setup/inspect']);
+});
+
 test('global capacity never implies a busy wallet is queued and the timer only enables review', async () => {
   const nodes = new Map(), timers = new Map();
   const element = id => {
