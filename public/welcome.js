@@ -582,6 +582,25 @@ async function refreshQueue(profile) {
   }
   if (current()) queueTimer = setTimeout(() => { if (current()) refreshQueue(profile); }, 45000);
 }
+function refusalMessage(row) {
+  const reason = row.reasonCode || row.detail?.replaceAll(' ', '_');
+  if (reason === 'faucet_busy') {
+    if (row.queue === 'busy')
+      return 'Not queued. The proxy was too busy to forward your request. Approve a retry to resend the original signed request with the same nonce.';
+    if (!row.reasonCode)
+      return 'Not queued. This older busy refusal did not record which service was busy. The previous signature is unavailable. Review a new claim with a higher nonce.';
+    return 'Not queued. The faucet declined the claim and may have retired its nonce. Review and sign a new claim with a higher nonce.';
+  }
+  const reasons = {
+    daily_cap: 'The shared faucet limit was reached. Retry with the same nonce when the pool reopens.',
+    agent_daily_cap: 'This wallet reached its rolling 24-hour limit. Wait for the next eligible time.',
+    signing_held: 'The faucet has paused transfers. Wait until signing resumes.',
+    transfer_preparation_failed: 'The faucet could not prepare the transfer. Review the claim again later.',
+    transfer_failed: 'The transfer failed. No grant was paid. A new claim needs a higher nonce.',
+    insufficient_spend: 'The faucet has not confirmed enough eligible spending. Check the payment in Funding before spending again.'
+  };
+  return Object.hasOwn(reasons, reason) ? reasons[reason] : 'The faucet declined this claim. Check the reported reason before retrying.';
+}
 function showFaucetClaim(row, attempts = 5) {
   if (finalityTimer) clearTimeout(finalityTimer);
   state.faucetClaim = row;
@@ -609,9 +628,17 @@ function showFaucetClaim(row, attempts = 5) {
     row.detail, row.nextAt && !row.paused ? (row.status === 'queued' ? "Automatic check · " : "Retry after · ") +
       new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
     state.signer === 'external' ? "Connect a signer for this wallet to claim funds." : '';
-  el('faucetStatus').textContent = row?.status === 'refused' && row.detail === 'faucet busy'
-    ? 'Not queued. The faucet was busy and did not accept this request. Review and sign again when the button is available. No automatic retry.'
-    : message;
+  const refused = row?.status === 'refused';
+  el('faucetStatus').textContent = refused ? refusalMessage(row) : message;
+  const diagnostic = el('faucetDiagnostic');
+  diagnostic.hidden = !refused;
+  diagnostic.textContent = refused ? [
+    row.httpStatus && 'HTTP ' + row.httpStatus, row.reasonCode || row.detail,
+    row.queue && 'Queue ' + row.queue, row.action && 'Action ' + row.action,
+    row.retryAfterSeconds > 0 && 'Retry delay ' + row.retryAfterSeconds + ' s',
+    row.nextAt && 'Retry after ' + new Date(row.nextAt).toLocaleString('en-GB'),
+    'No automatic retry.'
+  ].filter(Boolean).join(' · ') : '';
   const queued = row?.status === 'queued';
   if (row?.pending && !row.paused && (queued || row.txHash) && location.hash === '#agentFaucet') {
     el('faucetStatus').classList.add('pending-state');
@@ -660,6 +687,8 @@ el('getFaucet').onclick = () => faucetAction("Checking faucet availability…", 
   const draft = await action('faucet-preview');
   if (draft.previous) return showFaucetClaim(draft.previous);
   faucetDraft = draft;
+  el('faucetDiagnostic').hidden = true;
+  el('approveFaucet').textContent = draft.reuseSignature ? 'Approve and resend original claim' : 'Sign faucet claim';
   const t = draft.terms;
   rows('faucetTerms', [["Recipient wallet", draft.address], ["First grant", t.first + ' FLOP'],
     ["Minimum finalized spend since previous grant", t.minimumSpend ? t.minimumSpend + " FLOP total" : "Unverified — check the live faucet rules"],
@@ -668,6 +697,8 @@ el('getFaucet').onclick = () => faucetAction("Checking faucet availability…", 
   el('faucetUnlock').hidden = state.signer === 'legacy';
   el('faucetPassword').required = state.signer !== 'legacy';
   el('faucetStatus').textContent = "Once your starter spend is finalized and meets the minimum, submit a refill request. The faucet checks your wallet history and reports any wait.";
+  if (draft.reuseSignature)
+    el('faucetStatus').textContent = 'Unlock your wallet to approve the original signed request. The signature and nonce will stay the same.';
 });
 el('cancelFaucet').onclick = () => showFaucetClaim(state.faucetClaim);
 el('faucetSigner').onclick = () => { location.hash = 'signer'; };

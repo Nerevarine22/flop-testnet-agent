@@ -10,18 +10,22 @@ import { createFaucetClaims, finalizedGrant } from '../faucet-claims.mjs';
 
 const publicKey = new Uint8Array(32).fill(11), address = encodeAddress(publicKey);
 const terms = { open: true, status: 'open', first: 1, refill: 10, cooldown: 86400 };
-test('busy refusal waits, keeps the nonce and requires a new approval before retrying', async t => {
+test('proxy busy waits and reuses the exact signed request only after fresh approval', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
   const dir = mkdtempSync(join(tmpdir(), 'flop-busy-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const posts = [];
+  const posts = [], bodies = [];
+  let signs = 0;
   const deps = {
     wallet: () => ({ address }), rules: async () => ({ ...terms, asyncClaims: true }),
-    unlock: async () => ({ publicKey, lock() {}, sign: () => new Uint8Array(64) }),
+    unlock: async () => ({ publicKey, lock() {}, sign: () => new Uint8Array(64).fill(++signs),
+      verify: (message, signature) => signature === '0x' + '01'.repeat(64) &&
+        Buffer.from(message).equals(Buffer.from(d10AgentClaimMessage(address, posts[0]))) }),
     request: async (_, init) => {
       posts.push(JSON.parse(init.body).nonce);
+      bodies.push(init.body);
       return posts.length === 1
-        ? Response.json({ success: false, reason: 'faucet_busy' }, { status: 503, headers: { 'Retry-After': '30' } })
+        ? Response.json({ success: false, reason: 'faucet_busy', queue: 'busy', action: 'retry' }, { status: 503, headers: { 'Retry-After': '30' } })
         : Response.json({ success: false, status: 'pending', receipt: '0x' + '12'.repeat(16) }, { status: 202 });
     }
   };
@@ -30,19 +34,72 @@ test('busy refusal waits, keeps the nonce and requires a new approval before ret
   const refused = await first.submit(input);
   assert.equal(refused.pending, false);
   assert.equal(refused.detail, 'faucet busy');
+  assert.equal(refused.httpStatus, 503);
+  assert.equal(refused.queue, 'busy');
+  assert.equal(refused.action, 'retry');
+  assert.doesNotMatch(JSON.stringify(refused), /signature|01010101/);
   const service = createFaucetClaims(dir, deps);
   await assert.rejects(service.preview(), /wait/);
   t.mock.timers.tick(30000);
   await assert.rejects(service.preview('123'), /saved nonce/);
   const retry = { ...await service.preview(), confirm: true };
   assert.equal(retry.nonce, input.nonce);
+  assert.equal(retry.reuseSignature, true);
   assert.ok(retry.retryId);
   assert.equal((await service.submit(input)).status, 'refused');
   assert.deepEqual(posts, [input.nonce]);
   assert.equal((await service.submit(retry)).status, 'queued');
   assert.equal((await service.submit(retry)).status, 'queued');
   assert.deepEqual(posts, [input.nonce, input.nonce]);
+  assert.equal(signs, 1);
+  assert.equal(bodies[0], bodies[1]);
 });
+
+test('faucet refusal honors the body delay and requires a higher nonce even across restarts', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
+  const dir = mkdtempSync(join(tmpdir(), 'flop-busy-origin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const posts = [];
+  let signs = 0;
+  const deps = {
+    wallet: () => ({ address }), rules: async () => ({ ...terms, asyncClaims: true }),
+    unlock: async () => ({ publicKey, lock() {}, sign: () => new Uint8Array(64).fill(++signs) }),
+    request: async (_, init) => {
+      posts.push(JSON.parse(init.body));
+      return Response.json({ success: false, reason: 'faucet_busy', retryAfterSeconds: 17,
+        action: '<unsafe>', error: 'private information' }, { status: 503 });
+    }
+  };
+  const first = createFaucetClaims(dir, deps);
+  const input = { ...await first.preview('9007199254740993'), confirm: true };
+  const refused = await first.submit(input);
+  assert.equal(refused.reasonCode, 'faucet_busy');
+  assert.equal(refused.retryAfterSeconds, 17);
+  assert.doesNotMatch(readFileSync(join(dir, 'faucet-claim.json'), 'utf8'), /signature|unsafe|private information/);
+  const service = createFaucetClaims(dir, deps);
+  await assert.rejects(service.preview(), /wait/);
+  t.mock.timers.tick(17000);
+  await assert.rejects(service.preview(input.nonce), /higher nonce/);
+  await assert.rejects(service.preview('123'), /higher nonce/);
+  const draft = await service.preview();
+  assert.equal(draft.nonce, '9007199254740994');
+  await service.submit({ ...draft, confirm: true });
+  assert.equal(signs, 2);
+  assert.notEqual(posts[0].signature, posts[1].signature);
+  assert.equal(posts[1].nonce, draft.nonce);
+});
+test('old busy records with no signature use a higher nonce only after a definitive refusal', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'flop-legacy-busy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'faucet-claim.json');
+  const row = { address, nonce: '999', status: 'refused', detail: 'faucet busy', asyncClaims: true };
+  const service = createFaucetClaims(dir, { wallet: () => ({ address }), rules: async () => terms });
+  writeFileSync(file, JSON.stringify(row));
+  assert.ok(BigInt((await service.preview()).nonce) > 999n);
+  writeFileSync(file, JSON.stringify({ ...row, status: 'unknown' }));
+  assert.equal((await service.preview()).previous.nonce, '999');
+});
+
 test('async claim survives restart, honors Retry-After and never resubmits during polling', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
   const dir = mkdtempSync(join(tmpdir(), 'flop-queue-'));

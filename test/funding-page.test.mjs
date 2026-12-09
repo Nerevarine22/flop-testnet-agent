@@ -66,7 +66,32 @@ test('global capacity never implies a busy wallet is queued and the timer only e
   now += 4000;
   timers.get(1000)();
   assert.equal(element('getFaucet').disabled, false);
+  assert.match(element('faucetStatus').textContent, /older busy refusal/);
   assert.deepEqual(requests, Object.keys(replies));
+});
+
+test('refusal diagnostics distinguish proxy and faucet and show only reported codes', async () => {
+  const nodes = new Map();
+  const element = id => {
+    if (!nodes.has(id)) nodes.set(id, { classList: { add() {}, remove() {}, toggle() {} }, reset() {} });
+    return nodes.get(id);
+  };
+  const context = {
+    location: { hash: '#agentFaucet' }, window: { addEventListener() {} },
+    document: { getElementById: element, querySelector: element, querySelectorAll: () => [] },
+    setTimeout() {}, clearTimeout() {},
+    fetch: async () => ({ ok: true, json: async () => ({ address: 'wallet', terms: { open: true } }) })
+  };
+  await runInNewContext(script, context);
+  const row = { status: 'refused', reasonCode: 'faucet_busy', httpStatus: 503, action: 'retry_later', retryAfterSeconds: 10 };
+  context.showFaucetClaim({ ...row, queue: 'busy' });
+  assert.match(element('faucetStatus').textContent, /proxy.*original signed request/);
+  assert.match(element('faucetDiagnostic').textContent, /HTTP 503.*faucet_busy.*Queue busy.*retry_later.*10 s/);
+  context.showFaucetClaim(row);
+  assert.match(element('faucetStatus').textContent, /faucet declined.*higher nonce/);
+  assert.doesNotMatch(element('faucetDiagnostic').textContent, /Queue busy/);
+  context.showFaucetClaim({ status: 'queued' });
+  assert.equal(element('faucetDiagnostic').hidden, true);
 });
 
 test('opening the faucet resumes only saved status checks through finality', async () => {

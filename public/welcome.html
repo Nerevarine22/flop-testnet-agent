@@ -112,9 +112,10 @@
         <button id="faucetSigner" type="button" class="back" hidden>Connect a wallet signer</button>
         <form id="faucetForm" hidden><dl id="faucetTerms"></dl>
           <label id="faucetUnlock">Local wallet password<input id="faucetPassword" type="password" maxlength="1024" autocomplete="off"></label>
-          <button class="primary">Sign faucet claim</button><button id="cancelFaucet" type="button">Cancel</button>
+          <button id="approveFaucet" class="primary">Sign faucet claim</button><button id="cancelFaucet" type="button">Cancel</button>
         </form>
         <p id="faucetStatus" role="status"></p>
+        <small id="faucetDiagnostic" hidden></small>
         <a id="afterGrant" class="primary next-action" href="/#funding" hidden>Check balance and continue</a>
         <a id="faucetTx" class="quiet" target="_blank" rel="noreferrer" hidden>View transfer on FLOPScan ↗</a>
         <button id="checkFaucet" class="back" type="button" hidden>Check existing claim</button>

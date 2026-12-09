@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { busyRefusal, createFaucetClaims } from './faucet-claims.mjs';
+import { busyRefusal, reuseClaim, createFaucetClaims } from './faucet-claims.mjs';
 import { selectedWallet } from './wizard-wallet.mjs';
 import { localTerminal } from './terminal.mjs';
 import { genesis, profile } from './chain.mjs';
@@ -51,7 +51,7 @@ async function main() {
       limits.faucet?.agent?.claimPath !== '/v1/testnet/agent-claims') throw Error('Faucet identity or claim route unavailable. No claim submitted.');
   console.log(JSON.stringify({ status: limits.faucet.status, rules: limits.faucet.agent }, null, 2));
   if (!values.request) return;
-  if (saved?.pending || (saved?.nonce === values.nonce && !busyRefusal(saved))) {
+  if (saved?.pending || (saved?.nonce === values.nonce && !busyRefusal(saved) && !reuseClaim(saved))) {
     if (saved.nonce !== values.nonce) throw Error('A claim is pending. Use --status.');
     if (saved.status === 'unknown' && !saved.txHash) return track(await claims.check({ nonce: saved.nonce }));
     return track(saved);
@@ -59,6 +59,7 @@ async function main() {
   if (!wallet.keyfile) throw Error('This wallet needs an encrypted local signer.');
   const draft = await claims.preview(values.nonce);
   if (draft.previous) return track(draft.previous);
+  if (draft.reuseSignature) console.log('This retry will resend the original signed request after local approval.');
   let password = process.env.FLOP_KEYSTORE_PASSWORD;
   if (!password) {
     const terminal = localTerminal();

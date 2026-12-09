@@ -25,7 +25,8 @@ export async function queueRequest(row, request = fetch) {
     });
     const header = response.headers.get('Retry-After');
     const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1000);
-    const retry = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds : 0;
+    const delay = value => Number.isSafeInteger(value) && value > 0 && value <= 86400 ? value : 0;
+    const retry = delay(seconds);
     if (poll && response.status === 429) {
       await response.body?.cancel();
       return { receipt: row.receipt, retryAfterSeconds: retry || 3, detail: 'Status service rate limited.' };
@@ -45,9 +46,13 @@ export async function queueRequest(row, request = fetch) {
         response.status !== 408 && data.reason !== 'nonce_reused') ||
         (!poll && response.status >= 500 && ['faucet_busy', 'signing_held', 'transfer_failed', 'transfer_preparation_failed'].includes(data.reason)) ||
         (response.status === 502 && data.reason === 'transfer_failed'))) {
-      return { outcome: 'refused', reason: typeof data.reason === 'string' && /^[a-z_]{1,60}$/.test(data.reason)
-        ? data.reason.replaceAll('_', ' ') : 'Claim declined.',
-        retryAfterSeconds: retry, nextEligibleAt: retryTime(data.details?.nextEligibleAt), nextFreeAt: retryTime(data.details?.nextFreeAt) };
+      // Keep protocol codes only. Arbitrary upstream messages can contain private data.
+      const code = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,59}$/.test(value) ? value : undefined;
+      const reason = code(data.reason);
+      return { outcome: 'refused', reason: reason?.replaceAll('_', ' ') || 'Claim declined.',
+        reasonCode: reason, httpStatus: response.status, queue: code(data.queue), action: code(data.action),
+        retryAfterSeconds: Math.max(retry, delay(data.retryAfterSeconds), delay(data.details?.retryAfterSeconds)),
+        nextEligibleAt: retryTime(data.details?.nextEligibleAt), nextFreeAt: retryTime(data.details?.nextFreeAt) };
     }
     return { ...unknown, retryAfterSeconds: retry || 15, pause: [401, 403, 404, 410, 202].includes(response.status) };
   } catch { return { ...unknown, retryAfterSeconds: 15 }; }

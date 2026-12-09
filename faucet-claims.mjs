@@ -68,7 +68,17 @@ export async function finalizedGrant({ txHash, address, amount }, signer, connec
 }
 
 const pending = row => row && ['unknown', 'queued', 'included', 'accepted'].includes(row.status);
-export const busyRefusal = row => row?.status === 'refused' && row.asyncClaims === true && row.detail === 'faucet busy';
+export const busyRefusal = row => row?.status === 'refused' &&
+  (row.reasonCode === 'faucet_busy' || ['faucet busy', 'faucet_busy'].includes(row.detail));
+export const reuseClaim = row => row?.status === 'refused' &&
+  ((busyRefusal(row) && row.queue === 'busy') || row.reasonCode === 'daily_cap');
+function nextNonce(previous) {
+  const next = BigInt(previous ?? '0') + 1n;
+  const now = BigInt(Date.now());
+  const value = String(next > now ? next : now);
+  if (value.length > 19) throw new Refusal('The saved nonce exceeds the supported range.');
+  return value;
+}
 export function createFaucetClaims(directory, { wallet = selectedWallet, unlock = signingPair,
   rules = faucetRules, claim = claimTestnetAgentFunds, verify = finalizedGrant, request = fetch } = {}) {
   const file = join(directory, 'faucet-claim.json');
@@ -122,16 +132,24 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     const reported = result.transferStatus || 'accepted';
     const status = result.success ? (row.asyncClaims && reported === 'finalized' ? 'included' : reported)
       : result.outcome === 'refused' ? 'refused' : 'unknown';
+    const retryAt = Math.max(Date.parse(result.nextEligibleAt) || 0, Date.parse(result.nextFreeAt) || 0,
+      result.retryAfterSeconds > 0 ? Date.now() + result.retryAfterSeconds * 1000 : 0);
     const updated = { ...row, status, txHash: result.txHash, amount: result.amount,
-      detail: result.reason || result.error, nextAt: result.nextEligibleAt || result.nextFreeAt ||
-        (result.retryAfterSeconds > 0 ? new Date(Date.now() + result.retryAfterSeconds * 1000).toISOString() : undefined) };
+      detail: result.reason || result.error, nextAt: retryAt ? new Date(retryAt).toISOString() : undefined };
+    if (status === 'refused') {
+      updated.reasonCode = result.reasonCode ?? result.reason;
+      updated.httpStatus = result.httpStatus ?? result.status;
+      updated.queue = result.queue;
+      updated.action = result.action;
+      updated.retryAfterSeconds = result.retryAfterSeconds;
+    }
     // The actual transfer was between submission and observation of finality.
     // Late reconciliation can widen this interval. Never treat the nonce as a timestamp.
     if (status === 'finalized') updated.lastGrant = { txHash: result.txHash, amount: result.amount,
       submittedAt: row.submittedAt ?? null, confirmedAt: Date.now() };
     delete updated.receipt;
     delete updated.paused;
-    if (!pending(updated)) delete updated.signature;
+    if (!pending(updated) && !reuseClaim(updated)) delete updated.signature;
     save(updated);
     return summary(updated);
   }
@@ -144,26 +162,29 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
       if (pending(row)) return { previous: summary(row) };
       if (row?.status === 'refused' && Date.parse(row.nextAt) > Date.now())
         throw new Refusal('The faucet asked this wallet to wait. Try again after ' + row.nextAt);
-      const retry = busyRefusal(row);
+      const retry = reuseClaim(row);
       if (retry && savedNonce != null && savedNonce !== row.nonce)
-        throw new Refusal('Use the saved nonce from --status to retry this busy claim.');
+        throw new Refusal('Use the saved nonce from --status to retry this claim.');
+      if (busyRefusal(row) && !retry && savedNonce != null && BigInt(savedNonce) <= BigInt(row.nonce))
+        throw new Refusal('The faucet declined this nonce. Review and sign a higher nonce.');
       const terms = await rules();
       if (terms.queue?.accepting === false) throw new Refusal('The faucet queue is closed. Try again later.');
       if (terms.indexerReady === false) throw new Refusal('The faucet indexer is not ready. Try again later.');
       if (!terms.open) throw new Refusal("The faucet is not issuing tokens. Try again later.");
-      const nonce = retry ? row.nonce : savedNonce ?? String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
-      // A deliberate retry keeps the faucet nonce but requires a new local approval.
-      const draft = { address: w.address, nonce, terms, ...(retry ? { retryId: randomUUID() } : {}) };
-      approval = { ...draft, expires: Date.now() + 120000 };
+      const nonce = retry ? row.nonce : savedNonce ?? nextNonce(row?.nonce);
+      const draft = { address: w.address, nonce, terms,
+        ...(retry ? { retryId: randomUUID(), reuseSignature: Boolean(row.signature) } : {}) };
+      approval = { ...draft, previousNonce: row?.nonce, previousTime: row?.submittedAt, expires: Date.now() + 120000 };
       return draft;
     },
     async submit(input) {
       const w = wallet(), row = record(w.address);
       if (input.confirm !== true || input.address !== w.address) throw new Refusal("Confirm the claim for the selected address.");
       const draft = approval;
-      if (row && input.nonce === row.nonce && !(busyRefusal(row) && draft?.retryId && input.retryId === draft.retryId))
+      if (row && input.nonce === row.nonce && !(reuseClaim(row) && draft?.retryId && input.retryId === draft.retryId))
         return summary(row);
-      if (!draft || draft.nonce !== input.nonce || draft.address !== w.address || draft.expires < Date.now() || pending(row))
+      if (!draft || draft.previousNonce !== row?.nonce || draft.previousTime !== row?.submittedAt ||
+          draft.nonce !== input.nonce || draft.address !== w.address || draft.expires < Date.now() || pending(row))
         throw new Refusal("Refresh the faucet terms before signing.");
       approval = undefined;
       const current = await rules();
@@ -173,12 +194,19 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
       let request;
       try {
         if (!Buffer.from(pair.publicKey).equals(Buffer.from(decodeAddress(w.address)))) throw new Refusal("The key does not match the wallet address.");
-        const signature = pair.sign(Buffer.from(d10AgentClaimMessage(w.address, draft.nonce)));
+        const payload = Buffer.from(d10AgentClaimMessage(w.address, draft.nonce));
+        if (draft.reuseSignature && (!reuseClaim(row) || !row.signature ||
+            !pair.verify(payload, row.signature, pair.publicKey)))
+          throw new Refusal('Could not verify the saved signature. No request sent.');
+        const signature = draft.reuseSignature ? row.signature : '0x' + Buffer.from(pair.sign(payload)).toString('hex');
         const lastGrant = row?.lastGrant ?? (row?.status === 'finalized' ? { txHash: row.txHash, amount: row.amount } : null);
-        request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'),
+        request = { address: w.address, nonce: draft.nonce, signature,
           status: 'unknown', asyncClaims: current.asyncClaims, submittedAt: Date.now(), faucetSigner: current.signer, lastGrant };
       } finally { pair.lock(); }
-      if (pending(record(w.address)) || wallet().address !== w.address) throw new Refusal('Refresh the saved claim.');
+      const latest = record(w.address);
+      if (pending(latest) || wallet().address !== w.address || latest?.nonce !== draft.previousNonce ||
+          latest?.submittedAt !== draft.previousTime || draft.expires < Date.now())
+        throw new Refusal('Refresh the saved claim.');
       save(request);
       return send(request, false);
     },
