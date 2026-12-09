@@ -6,7 +6,8 @@ const phases = {
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
 const blocksTask = r => r.running || (!terminal(r) && !r.refundOnly);
-const stages = { recheck: 'Rechecking miner history, signed terms and fee', opening: 'Waiting for channel finality',
+const stages = { recheck: 'Rechecking miner history, signed terms and fee',
+  availability: 'Checking the latest block and pending transactions for this miner offer', opening: 'Waiting for channel finality',
   identity: 'Verifying the miner and model', session: 'Connecting to the miner', inference: 'Waiting for a verified reply',
   verified: 'Reply verified · checking capacity for settlement', settlement: 'Waiting for miner settlement' };
 const operations = { timeout: 'Request refund', forceSettle: 'Submit signed receipt', finalize: 'Finalize settlement' };
@@ -155,7 +156,7 @@ function review(data) {
     ? (data.costs?.refundShortfall ? 'Warning: the remaining spendable balance may not cover a timeout refund fee. ' : '') +
       (data.costs?.timeout != null && flopUnits(data.costs.timeout) >= flopUnits(data.cap)
         ? 'The current refund fee would cost at least as much as the escrow. ' : '') +
-      'The entire escrow can be spent. Token usage and network fees can change. A timeout refund or forced settlement needs separate approval. The forced settlement fee depends on the future receipt.'
+      'We check offer availability before sending. Another buyer can still take the offer before inclusion, in which case the network may charge a fee. The entire escrow can be spent. Token usage and network fees can change. A timeout refund or forced settlement needs separate approval. The forced settlement fee depends on the future receipt.'
     : refund ? 'A refund does not count as miner spend. ' + (Number(cost) >= Number(data.cap)
       ? 'Warning: the estimated fee equals or exceeds your escrow. Waiting may cost less.' : 'The network charges a separate fee.')
     : data.operation === 'forceSettle' ? 'Post the verified receipt on-chain. A separate finalization fee may apply after the challenge period.'

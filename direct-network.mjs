@@ -6,7 +6,7 @@ import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
 import { relayCooldown, walletRoutes, rankMiners, escrowText, payoutEscrow, automaticLimit } from './wallet-offers.mjs';
-import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
+import { guardedRuntime, guardEstimate, normalFee, rejectedOpening, checkLiveOffer, signOpening } from './wallet-guard.mjs';
 import { relayRuntime } from './relay-session.mjs';
 // SDK 0.16.0 accepts a runtime but does not re-export its factory.
 const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
@@ -242,6 +242,11 @@ export async function previewDirect(order) {
       const signed = offers?.find(item => hex(item.minerSignature) === hex(args[1]));
       if (!signed) throw new Refusal('Could not bind the selected miner offer to this quote.');
       quote = await terms(api, order, method, args, true);
+      const verify = quote.verifyMiner;
+      quote.verifyMiner = async () => {
+        await verify();
+        await checkLiveOffer(api, signed.offer, false);
+      };
       quote.signedOffer = signed;
       throw stop;
     } }, { ...runtime, async offers(identity) {
@@ -288,7 +293,8 @@ export async function performDirect(order, pair, save) {
       if (!prepared || Date.now() >= order.expires) throw new Refusal('Opening approval expired.');
       const fee = (await tx.paymentInfo(order.address)).partialFee;
       guardEstimate(fee, order.feeCeiling);
-      await tx.signAsync(pair);
+      save({ stage: 'availability' });
+      await signOpening(api, order, tx, pair);
       openingTx = tx.hash.toHex();
       save({ startBlock: prepared.startBlock, channelId: prepared.channelId, openingTx,
         phase: 'opening', stage: 'opening' });

@@ -50,9 +50,56 @@ export function guardedRuntime(rt, open, save) {
   };
 }
 
+// A finalized head can lag the block that consumed this miner's nonce.
+// Read the pool first, then the best state to catch a pending -> included transition.
+export async function checkLiveOffer(api, offer, checkPool = true) {
+  const stop = reason => new Refusal(reason + ' No transaction sent. No opening fee charged. Request a fresh quote.');
+  try {
+    const { miner, nonce, expiry } = offer;
+    if (checkPool) {
+      const pending = await api.rpc.author.pendingExtrinsics();
+      for (const { method: call } of pending) {
+        if (call.section !== 'computeChannel' ||
+            !['openChannelWithOffer', 'openChannelWithProfiledOffer'].includes(call.method)) continue;
+        const other = call.args[0];
+        if (other.nonce.toString() === nonce.toString() &&
+            computeChannel.sameSessionAccount(other.miner.toString(), miner))
+          throw stop('Another pending transaction already uses this miner offer.');
+      }
+    }
+    const key = api.query.computeChannel.usedOfferNonces.key(miner, nonce);
+    const [header, used] = await Promise.all([
+      api.rpc.chain.getHeader(), api.rpc.state.getStorage(key)
+    ]);
+    if (used.isSome === true) throw stop('This miner offer has already been taken.');
+    if (used.isSome !== false) throw Error();
+    if (BigInt(header.number.toString()) + 1n >= expiry)
+      throw stop('This offer expires before safe inclusion.');
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    throw stop('Could not verify live offer availability.');
+  }
+}
+
+export async function signOpening(api, order, tx, pair) {
+  const offer = order.signedOffer.offer;
+  const check = async () => {
+    await checkLiveOffer(api, offer);
+    if (Date.now() >= order.expires || Date.now() >= order.validUntil)
+      throw new Refusal('Approval expired. No transaction sent. Review a fresh quote.');
+  };
+  await check();
+  await tx.signAsync(pair);
+  // Signing can wait for account/era RPCs. Discard the signed bytes if the offer changed.
+  await check();
+}
+
 export function rejectedOpening(error, openingTx) {
   if (error instanceof FinalizedTransactionError && openingTx && error.txHash === openingTx && error.blockHash)
-    return { phase: 'rejected', block: error.blockHash, failedTx: openingTx };
+    return { phase: 'rejected', block: error.blockHash, failedTx: openingTx,
+      ...(/^computeChannel\.OfferNonceUsed\b/.test(error.message) ? {
+        message: 'Offer already taken (OfferNonceUsed). No escrow locked. The network may have charged an opening fee. Review a fresh quote.'
+      } : {}) };
 }
 
 export function describeFailure(error, stage) {

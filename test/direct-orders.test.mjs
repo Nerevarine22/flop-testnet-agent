@@ -7,7 +7,7 @@ import { encodeAddress } from '@polkadot/util-crypto';
 import { checkDirect, directInput } from '../direct-network.mjs';
 import { createOrders } from '../direct-orders.mjs';
 import { FinalizedTransactionError } from '@flop-labs/sdk';
-import { guardedRuntime, describeFailure, guardEstimate, rejectedOpening } from '../wallet-guard.mjs';
+import { guardedRuntime, describeFailure, guardEstimate, rejectedOpening, signOpening } from '../wallet-guard.mjs';
 
 const key = new Uint8Array(32).fill(9), address = encodeAddress(key);
 const miner = encodeAddress(new Uint8Array(32).fill(3));
@@ -15,11 +15,75 @@ const task = { miner, model: 'fixture/test', endpoint: 'https://miner.example.or
 const channelId = '0x' + 'ab'.repeat(32);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+function openingFixture() {
+  const offer = { miner, nonce: 2n ** 60n + 1n, expiry: 105n };
+  const order = { signedOffer: { offer }, expires: Date.now() + 60000, validUntil: Date.now() + 60000 };
+  const state = { signed: 0, reads: 0, used: false, pending: [] };
+  const api = {
+    query: { computeChannel: { usedOfferNonces: { key: (account, n) => {
+      assert.equal(account, miner);
+      assert.equal(n, offer.nonce);
+      return 'key';
+    } } } },
+    rpc: {
+      author: { pendingExtrinsics: async () => state.pending },
+      chain: { getHeader: async () => ({ number: 100 }) },
+      state: { getStorage: async key => {
+        assert.equal(key, 'key');
+        state.reads++;
+        return { isSome: state.used };
+      } }
+    }
+  };
+  const tx = { async signAsync() { state.signed++; state.onSign?.(); } };
+  return { state, order, offer, run: () => signOpening(api, order, tx, {}) };
+}
+
+test('latest state, expiring offers and unavailable RPC stop before signing', async () => {
+  for (const used of [true, undefined]) {
+    const { state, run } = openingFixture();
+    state.used = used;
+    await assert.rejects(run(), used ? /already been taken/ : /Could not verify/);
+    assert.equal(state.signed, 0);
+  }
+  const { state, offer, run } = openingFixture();
+  state.pending = null;
+  await assert.rejects(run(), /Could not verify/);
+  state.pending = [];
+  offer.expiry = 101n;
+  await assert.rejects(run(), /expires/);
+  assert.equal(state.signed, 0);
+});
+
+test('pending opens block only the same miner and exact nonce across both call types', async () => {
+  for (const method of ['openChannelWithProfiledOffer', 'openChannelWithOffer']) {
+    const { state, offer, run } = openingFixture();
+    const pending = (miner, nonce) => ({ method: { section: 'computeChannel', method, args: [{ miner, nonce }] } });
+    state.pending = [pending(address, offer.nonce), pending(miner, offer.nonce - 1n), pending(miner, offer.nonce)];
+    await assert.rejects(run(), /pending transaction/);
+    assert.equal(state.signed, 0);
+    state.pending.pop();
+    await run();
+    assert.equal(state.signed, 1);
+    assert.equal(state.reads, 2);
+  }
+});
+
+test('a nonce consumed during signing prevents handoff to the SDK for broadcast', async () => {
+  const { state, run } = openingFixture();
+  state.onSign = () => { state.used = true; };
+  await assert.rejects(run(), /already been taken.*No transaction sent/);
+  assert.equal(state.signed, 1);
+  assert.equal(state.reads, 2);
+});
+
 test('only a finalized failure of the signed opening proves rejection', () => {
   const error = new FinalizedTransactionError('failed', '0x01', '0x02');
   assert.deepEqual(rejectedOpening(error, '0x01'), { phase: 'rejected', block: '0x02', failedTx: '0x01' });
   assert.equal(rejectedOpening(error, '0x03'), undefined);
   assert.equal(rejectedOpening(new Error('unknown'), '0x01'), undefined);
+  const race = new FinalizedTransactionError('computeChannel.OfferNonceUsed: already accepted', '0x01', '0x02');
+  assert.match(rejectedOpening(race, '0x01').message, /OfferNonceUsed.*fee/);
 });
 
 test('wallet guard permits one opening only and blocks SDK paid recovery', async () => {

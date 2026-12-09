@@ -242,7 +242,7 @@ export async function findWalletOffer(input, address, preview, discover = ranked
       try { await verifyMiner?.(); }
       catch (error) {
         if (error.retryAt) throw error;
-        lastReason = 'Miner readiness could not be verified. No funds were locked.';
+        lastReason = error instanceof Refusal ? error.message : 'Miner readiness could not be verified. No funds were locked.';
         continue;
       }
       if (task.validUntil > Date.now()) return { task: { ...task, starterTarget: target }, details: verified };
