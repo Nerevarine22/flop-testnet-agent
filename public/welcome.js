@@ -52,6 +52,7 @@ async function run(message, fn) {
     busy = false;
     el('notice').classList.remove('working');
     document.querySelectorAll('.guide button').forEach(b => { b.disabled = false; });
+    if (location.hash === '#agentFaucet') updateClaimButton();
     if (location.hash !== hash) routeChanged();
   }
 }
@@ -510,7 +511,17 @@ async function check(block) {
 el('check').onclick = () => run("Checking finalized blocks…", () => check(''));
 el('lookup').onclick = () => run("Checking the block…", () => check(el('block').value.trim()));
 el('resume').onclick = () => run("Reading local settings…", () => load(true));
-let faucetDraft, finalityTimer, queueTimer;
+let faucetDraft, finalityTimer, queueTimer, retryTimer;
+function updateClaimButton() {
+  if (retryTimer) clearTimeout(retryTimer);
+  const button = el('getFaucet');
+  const row = state?.faucetClaim;
+  const left = row?.status === 'refused' ? Math.ceil((Date.parse(row.nextAt) - Date.now()) / 1000) : 0;
+  button.disabled = busy || left > 0;
+  button.textContent = left > 0 ? 'Retry in ' + left + ' s' :
+    row?.status === 'refused' ? 'Review and try again' : 'Request test FLOP';
+  if (left > 0 && location.hash === '#agentFaucet') retryTimer = setTimeout(updateClaimButton, 1000);
+}
 async function refreshQueue(profile) {
   clearTimeout(queueTimer);
   const current = () => state === profile && location.hash === '#agentFaucet';
@@ -525,11 +536,11 @@ async function refreshQueue(profile) {
     const valid = Number.isSafeInteger(q?.waiting) && q.waiting >= 0 && Number.isSafeInteger(q.capacity) && q.capacity > 0;
     el('queueTitle').textContent = q?.accepting === false ? 'Queue closed' : terms.indexerReady === false
       ? 'Waiting for the faucet indexer' : !terms.open ? 'Claims temporarily paused'
-      : terms.asyncClaims ? 'Queue open' : 'Faucet open';
+      : terms.asyncClaims ? 'Global queue open' : 'Faucet open';
     bar.hidden = !valid;
     if (valid) { bar.max = q.capacity; bar.value = q.waiting; }
     el('queueInfo').textContent = (valid ? q.waiting + ' waiting · ' + q.capacity + ' total slots across all wallets. ' : '') +
-      (terms.open ? 'Sign once. Keep this page open for automatic updates.' : 'Existing claims can still be checked.');
+      (terms.open ? 'Available slots do not guarantee acceptance. Your claim status is shown separately.' : 'Existing claims can still be checked.');
   } catch {
     if (!current()) return;
     bar.hidden = true;
@@ -545,6 +556,7 @@ function showFaucetClaim(row, attempts = 5) {
   el('faucetForm').reset();
   el('faucetForm').hidden = true;
   el('getFaucet').hidden = !!row?.pending || state.signer === 'external';
+  updateClaimButton();
   el('faucetSigner').hidden = state.signer !== 'external' || !!row?.pending;
   el('checkFaucet').hidden = !row?.pending;
   el('afterGrant').hidden = row?.status !== 'finalized';
@@ -564,7 +576,9 @@ function showFaucetClaim(row, attempts = 5) {
     row.detail, row.nextAt && !row.paused ? (row.status === 'queued' ? "Automatic check · " : "Retry after · ") +
       new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
     state.signer === 'external' ? "Connect a signer for this wallet to claim funds." : '';
-  el('faucetStatus').textContent = message;
+  el('faucetStatus').textContent = row?.status === 'refused' && row.detail === 'faucet busy'
+    ? 'Not queued. The faucet was busy and did not accept this request. Review and sign again when the button is available. No automatic retry.'
+    : message;
   const queued = row?.status === 'queued';
   if (row?.pending && !row.paused && (queued || row.txHash) && location.hash === '#agentFaucet') {
     el('faucetStatus').classList.add('pending-state');
@@ -587,8 +601,21 @@ function faucetAction(message, fn) {
     el('faucetStatus').classList.add('pending-state');
     try { await fn(); }
     catch (error) {
-      showFaucetClaim(state.faucetClaim, 0);
-      el('faucetStatus').textContent = error.message + " Review the terms or check the saved claim.";
+      // A lost local response can hide an accepted claim. Restore its saved state first.
+      let saved;
+      try {
+        const response = await fetch('/api/setup', { cache: 'no-store' });
+        if (response.ok) saved = await response.json();
+      } catch { /* Keep the previous record until the local server is reachable. */ }
+      if (!saved || saved.address !== state.address) {
+        el('faucetForm').reset();
+        el('faucetForm').hidden = el('getFaucet').hidden = true;
+        el('faucetStatus').textContent = 'Could not verify your saved claim. Reload this page before trying again.';
+        return;
+      }
+      showFaucetClaim(saved.faucetClaim, 0);
+      if (!saved.faucetClaim?.pending)
+        el('faucetStatus').textContent = error.message + ' No pending claim saved for this wallet.';
     } finally {
       if (!state.faucetClaim?.pending || state.faucetClaim.paused || state.faucetClaim.status === 'unknown')
         el('faucetStatus').classList.remove('pending-state');
@@ -615,10 +642,10 @@ el('faucetForm').onsubmit = e => {
   e.preventDefault();
   if (!faucetDraft) return;
   faucetAction("Submitting your signed claim…", async () => {
-    const { nonce, address } = faucetDraft;
+    const { nonce, address, retryId } = faucetDraft;
     const password = el('faucetPassword').value;
     el('faucetPassword').value = '';
-    showFaucetClaim(await action('faucet-submit', { address, nonce, password, confirm: true }));
+    showFaucetClaim(await action('faucet-submit', { address, nonce, retryId, password, confirm: true }));
   });
 };
 function checkSavedTransfer(attempts) {

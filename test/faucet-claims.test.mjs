@@ -9,6 +9,39 @@ import { createFaucetClaims, finalizedGrant } from '../faucet-claims.mjs';
 
 const publicKey = new Uint8Array(32).fill(11), address = encodeAddress(publicKey);
 const terms = { open: true, status: 'open', first: 1, refill: 10, cooldown: 86400 };
+test('busy refusal waits, keeps the nonce and requires a new approval before retrying', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
+  const dir = mkdtempSync(join(tmpdir(), 'flop-busy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const posts = [];
+  const deps = {
+    wallet: () => ({ address }), rules: async () => ({ ...terms, asyncClaims: true }),
+    unlock: async () => ({ publicKey, lock() {}, sign: () => new Uint8Array(64) }),
+    request: async (_, init) => {
+      posts.push(JSON.parse(init.body).nonce);
+      return posts.length === 1
+        ? Response.json({ success: false, reason: 'faucet_busy' }, { status: 503, headers: { 'Retry-After': '30' } })
+        : Response.json({ success: false, status: 'pending', receipt: '0x' + '12'.repeat(16) }, { status: 202 });
+    }
+  };
+  const first = createFaucetClaims(dir, deps);
+  const input = { ...await first.preview(), confirm: true };
+  const refused = await first.submit(input);
+  assert.equal(refused.pending, false);
+  assert.equal(refused.detail, 'faucet busy');
+  const service = createFaucetClaims(dir, deps);
+  await assert.rejects(service.preview(), /wait/);
+  t.mock.timers.tick(30000);
+  await assert.rejects(service.preview('123'), /saved nonce/);
+  const retry = { ...await service.preview(), confirm: true };
+  assert.equal(retry.nonce, input.nonce);
+  assert.ok(retry.retryId);
+  assert.equal((await service.submit(input)).status, 'refused');
+  assert.deepEqual(posts, [input.nonce]);
+  assert.equal((await service.submit(retry)).status, 'queued');
+  assert.equal((await service.submit(retry)).status, 'queued');
+  assert.deepEqual(posts, [input.nonce, input.nonce]);
+});
 test('async claim survives restart, honors Retry-After and never resubmits during polling', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
   const dir = mkdtempSync(join(tmpdir(), 'flop-queue-'));

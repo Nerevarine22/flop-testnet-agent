@@ -7,6 +7,37 @@ const script = readFileSync(new URL('../public/funding-progress.js', import.meta
 const payment = { miner: 'independent-miner', amount: '0.25', settledAt: 301, txHash: '0x' + 'a'.repeat(64) };
 const confirmed = { submittedAt: 100, confirmedAt: 200 };
 
+test('global capacity never implies a busy wallet is queued and the timer only enables review', async () => {
+  const nodes = new Map(), timers = new Map();
+  const element = id => {
+    if (!nodes.has(id)) nodes.set(id, { classList: { add() {}, remove() {}, toggle() {} }, reset() {} });
+    return nodes.get(id);
+  };
+  let now = 100000;
+  const claim = { status: 'refused', detail: 'faucet busy', pending: false, nextAt: new Date(now + 4000).toISOString() };
+  const replies = {
+    '/api/setup': { address: 'wallet', signer: 'local', faucetClaim: claim },
+    '/api/setup/faucet-rules': { address: 'wallet', terms: { open: true, asyncClaims: true, queue: { waiting: 153, capacity: 2800 } } }
+  };
+  const requests = [];
+  await runInNewContext(script, {
+    Date: class extends Date { static now() { return now; } },
+    location: { hash: '#agentFaucet' }, window: { addEventListener() {} },
+    document: { getElementById: element, querySelector: element, querySelectorAll: () => [] },
+    setTimeout(fn, delay) { timers.set(delay, fn); return delay; }, clearTimeout(key) { timers.delete(key); },
+    fetch: async path => { requests.push(path); return { ok: true, json: async () => replies[path] }; }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(element('queueTitle').textContent, /Global/);
+  assert.match(element('faucetStatus').textContent, /Not queued/);
+  assert.equal(element('getFaucet').disabled, true);
+  assert.match(element('getFaucet').textContent, /4 s/);
+  now += 4000;
+  timers.get(1000)();
+  assert.equal(element('getFaucet').disabled, false);
+  assert.deepEqual(requests, Object.keys(replies));
+});
+
 test('opening the faucet resumes only saved status checks through finality', async () => {
   const nodes = new Map(), timers = new Map(), actions = [];
   function element(id) {

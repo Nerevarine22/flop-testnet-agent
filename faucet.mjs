@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { createFaucetClaims } from './faucet-claims.mjs';
+import { busyRefusal, createFaucetClaims } from './faucet-claims.mjs';
 import { selectedWallet } from './wizard-wallet.mjs';
 import { localTerminal } from './terminal.mjs';
 import { genesis, profile } from './chain.mjs';
@@ -51,7 +51,7 @@ async function main() {
       limits.faucet?.agent?.claimPath !== '/v1/testnet/agent-claims') throw Error('Faucet identity or claim route unavailable. No claim submitted.');
   console.log(JSON.stringify({ status: limits.faucet.status, rules: limits.faucet.agent }, null, 2));
   if (!values.request) return;
-  if (saved?.pending || saved?.nonce === values.nonce) {
+  if (saved?.pending || (saved?.nonce === values.nonce && !busyRefusal(saved))) {
     if (saved.nonce !== values.nonce) throw Error('A claim is pending. Use --status.');
     if (saved.status === 'unknown' && !saved.txHash) return track(await claims.check({ nonce: saved.nonce }));
     return track(saved);
@@ -64,7 +64,7 @@ async function main() {
     const terminal = localTerminal();
     try { password = await terminal.secret('Unlock the selected wallet locally: '); } finally { terminal.close(); }
   }
-  const row = await claims.submit({ address: wallet.address, nonce: values.nonce, confirm: true, password });
+  const row = await claims.submit({ address: wallet.address, nonce: draft.nonce, retryId: draft.retryId, confirm: true, password });
   password = undefined;
   return track(row);
 }

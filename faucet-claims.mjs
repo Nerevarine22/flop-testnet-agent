@@ -10,9 +10,14 @@ import { queueRequest } from './faucet-queue.mjs';
 
 export async function faucetRules() {
   const read = async path => {
-    const response = await fetch(profile.faucet + path, { redirect: 'error', signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Refusal("Faucet temporarily unavailable (HTTP " + response.status + ').');
-    return response.json();
+    try {
+      const response = await fetch(profile.faucet + path, { redirect: 'error', signal: AbortSignal.timeout(10000), cache: 'no-store' });
+      if (!response.ok) throw new Refusal("Faucet temporarily unavailable (HTTP " + response.status + ').');
+      return await response.json();
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
+      throw new Refusal('Could not read faucet ' + path + (error.name === 'TimeoutError' ? ' within 10 seconds.' : '.'));
+    }
   };
   const [chain, limits] = await Promise.all([read('/chain'), read('/limits')]);
   const agent = limits.faucet?.agent;
@@ -63,6 +68,7 @@ export async function finalizedGrant({ txHash, address, amount }, signer, connec
 }
 
 const pending = row => row && ['unknown', 'queued', 'included', 'accepted'].includes(row.status);
+export const busyRefusal = row => row?.status === 'refused' && row.asyncClaims === true && row.detail === 'faucet busy';
 export function createFaucetClaims(directory, { wallet = selectedWallet, unlock = signingPair,
   rules = faucetRules, claim = claimTestnetAgentFunds, verify = finalizedGrant, request = fetch } = {}) {
   const file = join(directory, 'faucet-claim.json');
@@ -133,19 +139,27 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
       if (!w.address) throw new Refusal("Connect a wallet first.");
       const row = record(w.address);
       if (pending(row)) return { previous: summary(row) };
+      if (row?.status === 'refused' && Date.parse(row.nextAt) > Date.now())
+        throw new Refusal('The faucet asked this wallet to wait. Try again after ' + row.nextAt);
+      const retry = busyRefusal(row);
+      if (retry && savedNonce != null && savedNonce !== row.nonce)
+        throw new Refusal('Use the saved nonce from --status to retry this busy claim.');
       const terms = await rules();
       if (terms.queue?.accepting === false) throw new Refusal('The faucet queue is closed. Try again later.');
       if (terms.indexerReady === false) throw new Refusal('The faucet indexer is not ready. Try again later.');
       if (!terms.open) throw new Refusal("The faucet is not issuing tokens. Try again later.");
-      const nonce = savedNonce ?? String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
-      approval = { address: w.address, nonce, expires: Date.now() + 120000, terms };
-      return { address: w.address, nonce, terms };
+      const nonce = retry ? row.nonce : savedNonce ?? String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
+      // A deliberate retry keeps the faucet nonce but requires a new local approval.
+      const draft = { address: w.address, nonce, terms, ...(retry ? { retryId: randomUUID() } : {}) };
+      approval = { ...draft, expires: Date.now() + 120000 };
+      return draft;
     },
     async submit(input) {
       const w = wallet(), row = record(w.address);
       if (input.confirm !== true || input.address !== w.address) throw new Refusal("Confirm the claim for the selected address.");
-      if (row && input.nonce === row.nonce) return summary(row);
       const draft = approval;
+      if (row && input.nonce === row.nonce && !(busyRefusal(row) && draft?.retryId && input.retryId === draft.retryId))
+        return summary(row);
       if (!draft || draft.nonce !== input.nonce || draft.address !== w.address || draft.expires < Date.now() || pending(row))
         throw new Refusal("Refresh the faucet terms before signing.");
       approval = undefined;
