@@ -7,6 +7,7 @@ import { minerDirectory } from './miner-directory.mjs';
 
 import { walletRoutes, rankMiners, escrowText } from './wallet-offers.mjs';
 import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
+import { relayRuntime } from './relay-session.mjs';
 // SDK 0.16.0 accepts a runtime but does not re-export its factory.
 const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
 const same = computeChannel.sameSessionAccount;
@@ -239,7 +240,8 @@ export async function performDirect(order, pair, save) {
       return tx;
     }));
     await computeChannel.ready();
-    const runtime = guardedRuntime(await createDirectSessionRuntime(opts), args => client.openChannelWithOffer(args), save);
+    const relay = relayRuntime(await createDirectSessionRuntime(opts), order);
+    const runtime = guardedRuntime(relay, args => client.openChannelWithOffer(args), save);
     const result = await runDirectSession({ ...opts,
       beforeOpen: async (method, args) => {
         const fresh = await terms(api, order, method, args);

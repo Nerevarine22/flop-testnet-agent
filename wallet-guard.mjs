@@ -71,6 +71,14 @@ export function describeFailure(error, stage) {
   visit(error, 0);
   const reason = messages.join(' ');
   // Never persist arbitrary upstream text: it may contain the prompt or credentials.
+  const sessionHttp = reason.match(/\/session\/(info|open|turn|ack|checkpoint|close)\s*→\s*([45]\d\d)\b/);
+  if (sessionHttp) {
+    const [, path, code] = sessionHttp;
+    const detail = code === '401' || code === '403' ? ' Session authentication was rejected.' : '';
+    return 'Miner relay /session/' + path + ' returned HTTP ' + code + '.' + detail +
+      (stage === 'session' ? ' The task was not sent.' : '');
+  }
+  if (stage === 'session') return 'The session handshake failed before the task was sent. Check the original channel before retrying.';
   if (/timeoutError|timed out|deadline exceeded|turn timeout/i.test(reason)) return 'The request exceeded its time limit.';
   if (/identity mismatch|enclave key|not ready/i.test(reason)) return 'Miner identity, model or readiness verification failed.';
   if (/tariff exceeds/i.test(reason)) return 'The turn price exceeded the approved escrow.';

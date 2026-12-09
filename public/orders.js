@@ -17,6 +17,8 @@ function orderStatus(r) {
   if (r.finalizeFee && !r.running) return operations[r.operation] + ' · approval required';
   if (r.networkState === 'Settling') return 'Settlement posted · challenge period';
   if (r.networkState === 'Closed') return 'Channel closed · locating the final event';
+  if (r.networkState === 'Open' && !r.running && r.stage === 'session' && !r.reply)
+    return 'Session handshake failed · task not sent · escrow locked';
   if (r.running && stages[r.stage]) return stages[r.stage];
   if (r.networkState === 'Open' && !r.running && !r.reply) return 'No verified reply · escrow locked';
   return phases[r.phase];
