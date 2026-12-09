@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { computeChannel } from '@flop-labs/sdk';
-import { eligibleRoutes, findWalletOffer, rankMiners, starterTarget, payoutEscrow } from '../wallet-offers.mjs';
+import { createRelayCooldown, eligibleRoutes, findWalletOffer, rankMiners, starterTarget, payoutEscrow } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
 import { costBreakdown, taskBudget, readChallenge, reviewedOffers } from '../direct-network.mjs';
 
@@ -13,16 +13,22 @@ const model = { id: 'test', 'x-flop': { model_hash: hash, decode_policy_hash: ha
   price_sources: [miner, payer].map(miner_address => ({ miner_address, expires_at: new Date(1800).toISOString() })) } };
 const input = { prompt: ' Explain finality. ', cap: '0.5', endpoint: 'https://example.org', miner: payer };
 
-test('rate limiting delays one verification read and never repeats a paid endpoint', async () => {
+test('rate limiting pauses verification across miners and never repeats a paid endpoint', async () => {
   const base = 'https://chat.flop.network/api/miner-session/' + miner + '/session/';
   let calls = 0;
   const busy = () => new Response(null, { status: 429, headers: { 'Retry-After': '4' } });
   const request = async () => ++calls === 1 ? busy() : new Response(null, { status: 200 });
-  const result = await readChallenge(base + 'info-proof', {}, request, async ms => assert.equal(ms, 4000));
-  assert.equal(result.status, 200);
-  await assert.rejects(readChallenge(base + 'open', {}, request), /Unexpected/);
+  let now = 100000;
+  const limit = createRelayCooldown(() => now);
+  await assert.rejects(readChallenge(base + 'info-proof', {}, request, limit), { retryAt: 104000 });
+  await assert.rejects(readChallenge(base + 'info', {}, request, limit), /relay rate limit/);
+  await assert.rejects(readChallenge(base + 'open', {}, request, limit), /Unexpected/);
+  assert.equal(calls, 1);
+  now += 4000;
+  assert.equal((await readChallenge(base + 'info', {}, request, limit)).status, 200);
   assert.equal(calls, 2);
-  await assert.rejects(readChallenge(base + 'info', {}, busy, async () => {}), /relay rate limit/);
+  assert.throws(() => limit.hit(new Response(null, { status: 429 })), { retryAt: now + 60000 });
+  assert.throws(() => limit.hit(new Response(null, { headers: { 'Retry-After': new Date(now + 90000).toUTCString() } })), { retryAt: now + 90000 });
   let previews = 0;
   const candidate = { validUntil: Date.now() + 60000 };
   await assert.rejects(findWalletOffer(input, payer, async () => {
@@ -198,4 +204,21 @@ test('invalid budgets stop before discovery and high fees surface without submis
   await assert.rejects(findWalletOffer(input, payer, async () => {
     throw Object.assign(new Refusal('Fee exceeds balance'), { openingFee: 2n });
   }, async () => [{ validUntil: Date.now() + 60000 }]), /Fee exceeds balance/);
+});
+
+test('only verify readiness in price order and stop on a relay limit', async () => {
+  const routes = ['0.03','0.01','0.02'].map(fee => ({ fee, validUntil: Date.now() + 60000 }));
+  const attempts = [];
+  const choose = fail => findWalletOffer(input, payer, async ({ fee }) => ({
+    fee, verifyMiner() {
+      attempts.push(fee);
+      if (fee === '0.01' && fail) throw fail;
+    }
+  }), async () => routes);
+  assert.equal((await choose()).details.fee, '0.01');
+  assert.deepEqual(attempts.splice(0), ['0.01']);
+  assert.equal((await choose(Error('unready'))).details.fee, '0.02');
+  assert.deepEqual(attempts.splice(0), ['0.01','0.02']);
+  await assert.rejects(choose(Object.assign(new Refusal('limited'), { retryAt: 123 })), { retryAt: 123 });
+  assert.deepEqual(attempts, ['0.01']);
 });

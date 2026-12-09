@@ -80,6 +80,7 @@ async function action(type, body) {
   const r = await fetch('/api/orders/' + type, { method: 'POST', headers: {
     'Content-Type': 'application/json', 'x-csrf-token': setup.csrf }, body: JSON.stringify(body) });
   const data = await r.json();
+  if (data.relayRetryAt) showPause(data.relayRetryAt);
   if (!r.ok) throw Error(data.error || "Could not complete verification.");
   return data;
 }
@@ -90,8 +91,21 @@ async function run(fn) {
   document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = true);
   try { await fn(); } catch (e) {
     el('notice').textContent = e instanceof TypeError ? "Lost connection to the local app. Reload to check the original order." : e.message;
-  } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = false); }
+  } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = false); showPause(); }
 }
+let relayRetryAt = 0;
+function showPause(until = 0) {
+  relayRetryAt = Math.max(relayRetryAt, until);
+  const left = Math.ceil((relayRetryAt - Date.now()) / 1000);
+  el('quoteTask').disabled = busy || left > 0;
+  el('relayPause').hidden = left <= 0;
+  if (left > 0) {
+    el('relayPause').textContent = 'Local pause after FLOP Chat rate limit. Try again in ' + left + ' s. Your task will not be sent automatically.';
+  } else {
+    relayRetryAt = 0;
+  }
+}
+setInterval(() => { if (relayRetryAt) showPause(); }, 1000);
 let refillTarget, refillMinimum;
 function showCost(data) {
   const costs = data.costs;
@@ -308,7 +322,9 @@ function draw() {
 }
 async function refresh(id) {
   const paidBefore = new Set(orders.filter(r => r.phase === 'paid').map(r => r.id));
-  orders = (await get('/api/orders')).orders.filter(order => order.address === setup.address);
+  const state = await get('/api/orders');
+  showPause(state.relayRetryAt);
+  orders = state.orders.filter(order => order.address === setup.address);
   draw();
   const active = id || orders.find(r => blocksTask(r) && r.channelId)?.id;
   if (active) {
@@ -320,6 +336,7 @@ async function refresh(id) {
 }
 el('taskForm').onsubmit = e => {
   e.preventDefault();
+  if (Date.now() < relayRetryAt) return;
   run(async () => {
     el('notice').textContent = 'Comparing reliable miners, signed offers and opening fees. This may take a minute. No funds are locked.';
     const data = await action('quote', { prompt: el('wallet-prompt').value, pricing: el('pricing').value,

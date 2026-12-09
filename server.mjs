@@ -13,7 +13,7 @@ import { feeSnapshot } from './direct-network.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 import { createFaucetClaims, faucetRules } from './faucet-claims.mjs';
 import { dashboardSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
-import { starterTarget } from './wallet-offers.mjs';
+import { relayCooldown, starterTarget } from './wallet-offers.mjs';
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
 const port = Number(values.port);
@@ -95,6 +95,7 @@ async function action(path, data) {
   if (path === '/api/setup/faucet-finality') return faucetClaims.finality(data);
   if (['/api/orders/quote', '/api/orders/submit'].includes(path) && wizardState().signer === 'external')
     throw new Refusal('Connect a signing key in Agent setup first.');
+  if (['/api/orders/quote', '/api/orders/submit'].includes(path)) relayCooldown.check();
   if (path === '/api/orders/quote') return orders.quote(data);
   if (path === '/api/orders/submit') return orders.submit(data);
   if (path === '/api/orders/check') return orders.check(data.id);
@@ -203,7 +204,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && req.url === '/api/orders/fees')
       return json(200, await feeSnapshot(selectedWallet().address, orders.list().find(r => r.openedBlock)));
-    if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list() });
+    if (req.method === 'GET' && req.url === '/api/orders') return json(200, { orders: orders.list(), relayRetryAt: relayCooldown.retryAt });
     if (req.method === 'GET' && req.url === '/api/miners') return json(200, await minerDirectory.list());
     if (req.method === 'GET' && req.url === '/api/status') return json(200, await status());
     if (req.method !== 'POST' || ![...orderActions,'/api/chat','/api/quote','/api/receipt','/api/setup/wallet','/api/setup/signer','/api/setup/backup','/api/setup/inspect','/api/setup/preview','/api/setup/submit','/api/setup/check','/api/setup/faucet-preview','/api/setup/faucet-submit','/api/setup/faucet-check','/api/setup/faucet-finality'].includes(req.url)) return json(404, { error: 'Not found' });
@@ -222,6 +223,7 @@ const server = http.createServer(async (req, res) => {
     busy = true;
     try { return json(200, await action(req.url, data)); } finally { busy = false; }
   } catch (error) {
+    if (error instanceof Refusal && error.retryAt) return json(429, { error: error.message, relayRetryAt: error.retryAt });
     return json(error instanceof Refusal ? 409 : 502, { error: error instanceof Refusal ? error.message : req.url?.startsWith('/api/setup') ? "Could not complete the check. Verify the network connection and transaction status." : 'Service or evidence unavailable. Reconcile before retrying.' });
   }
 });

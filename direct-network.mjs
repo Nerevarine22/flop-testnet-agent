@@ -1,12 +1,11 @@
 import { ApiPromise, WsProvider } from '@polkadot/api';
-import { setTimeout as wait } from 'node:timers/promises';
 import { computeChannel, runDirectSession, watchTransaction } from '@flop-labs/sdk';
 import { decodeAddress } from '@polkadot/util-crypto';
 import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
-import { walletRoutes, rankMiners, escrowText, payoutEscrow, automaticLimit } from './wallet-offers.mjs';
+import { relayCooldown, walletRoutes, rankMiners, escrowText, payoutEscrow, automaticLimit } from './wallet-offers.mjs';
 import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
 import { relayRuntime } from './relay-session.mjs';
 // SDK 0.16.0 accepts a runtime but does not re-export its factory.
@@ -83,21 +82,14 @@ export function directInput(input, address) {
 }
 
 // Only challenge reads are safe to repeat. Never pass a paid call through this helper.
-export async function readChallenge(url, init, request = fetch, pause = wait) {
+export async function readChallenge(url, init, request = fetch, limit = relayCooldown) {
   if (!/^https:\/\/chat\.flop\.network\/api\/miner-session\/[1-9A-HJ-NP-Za-km-z]{45,50}\/session\/info(?:-proof)?$/.test(url))
     throw new Refusal('Unexpected miner verification endpoint.');
-  let response = await request(url, init);
+  limit.check();
+  const response = await request(url, init);
   if (response.status !== 429) return response;
   await response.body?.cancel();
-  const header = response.headers.get('Retry-After');
-  const delay = !header ? 3000 : /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
-  if (Number.isFinite(delay) && delay <= 10000) {
-    await pause(Math.max(1000, delay), undefined, { signal: init.signal });
-    response = await request(url, init);
-    if (response.status !== 429) return response;
-    await response.body?.cancel();
-  }
-  throw new Refusal('FLOP Chat relay rate limit (HTTP 429) during miner verification. Wait before requesting a new quote. Nothing was signed.');
+  limit.hit(response);
 }
 
 async function probe(endpoint) {
@@ -179,7 +171,7 @@ async function terms(api, order, method, args, preview = false) {
   const available = BigInt(account.data.free) - (frozen > keepAlive ? frozen : keepAlive);
   if (order.autoEscrow && (escrow + feeCeiling > capRaw(automaticLimit) || available - escrow - feeCeiling < normalFee))
     throw new Refusal('This offer exceeds the automatic budget or leaves less than 0.05 FLOP for recovery. No funds were locked.');
-  await computeChannel.fetchSessionInfoEvidence(order.endpoint, {
+  const verifyMiner = () => computeChannel.fetchSessionInfoEvidence(order.endpoint, {
     genesisHash: api.genesisHash.toU8a(), account: decodeAddress(order.miner), enclaveKey: offer.enclave_key,
     modelIdentity: { requestedSlug: order.model, registryModel: order.registryModel, registryVersion: order.registryVersion,
       modelHash: offer.model_hash, precision: offer.precision, decodePolicyHash: policy, measuredRoot: root,
@@ -191,6 +183,7 @@ async function terms(api, order, method, args, preview = false) {
     error.total = escrow + fee;
     throw error;
   }
+  if (!preview) await verifyMiner();
   if (!preview && Date.now() >= order.validUntil) throw new Refusal('The wallet route expired. Refresh the quote.');
   const channelId = hex(computeChannel.channelIdV1(api.genesisHash.toU8a(), decodeAddress(order.address),
     decodeAddress(order.miner), offer.nonce));
@@ -205,7 +198,7 @@ async function terms(api, order, method, args, preview = false) {
     const [timeout, finalize] = await Promise.all([estimate('timeout'), estimate('finalize')]);
     costs = { ...costBreakdown(escrow, fee, available, share, timeout, finalize), taskMinimum };
   }
-  return { costs, quotedAt: Date.now(), escrow: order.cap, fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
+  return { costs, verifyMiner: preview ? verifyMiner : undefined, quotedAt: Date.now(), escrow: order.cap, fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
     channelId, identity: [hex(root), hex(policy), order.enclave, method, args[8], share, offer.sla.max_duration,
       offer.sla.max_turns, offer.sla.reattest_every, offer.min_escrow].join('/') };
 }
@@ -235,7 +228,6 @@ export async function reviewedOffers(api, order, identity) {
 
 export async function previewDirect(order) {
   const api = await chain();
-  await probe(order.endpoint);
   if (order.autoEscrow) {
     const view = await api.at(await api.rpc.chain.getFinalizedHead());
     order = { ...order, cap: (await budgetAt(view, order)).budget };
