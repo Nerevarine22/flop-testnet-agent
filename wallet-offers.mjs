@@ -176,6 +176,14 @@ export async function findWalletOffer(input, address, preview, discover = ranked
       }
       quotes.push({ task, details, total });
     } catch (error) {
+      if (error instanceof Refusal && error.message.includes('HTTP 429')) {
+        if (quotes.length) break;
+        throw error;
+      }
+      if (/session offer discovery HTTP 429\b/.test(error?.message)) {
+        if (quotes.length) break;
+        throw new Refusal('FLOP Mailbox rate limit (HTTP 429). Wait before requesting a fresh quote. No funds were locked.');
+      }
       if (error instanceof computeChannel.FeeMultiplierExceededError) throw new Refusal(describeFailure(error));
       if (error instanceof Refusal) lastReason = error.message;
       if (error instanceof Refusal && typeof error.openingFee === 'bigint' &&

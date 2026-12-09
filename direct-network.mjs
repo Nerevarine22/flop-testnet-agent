@@ -1,4 +1,5 @@
 import { ApiPromise, WsProvider } from '@polkadot/api';
+import { setTimeout as wait } from 'node:timers/promises';
 import { computeChannel, runDirectSession, watchTransaction } from '@flop-labs/sdk';
 import { decodeAddress } from '@polkadot/util-crypto';
 import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
@@ -81,12 +82,33 @@ export function directInput(input, address) {
   return { address, miner, model, endpoint, cap, prompt: prompt.trim(), maxTokens };
 }
 
+// Only challenge reads are safe to repeat. Never pass a paid call through this helper.
+export async function readChallenge(url, init, request = fetch, pause = wait) {
+  if (!/^https:\/\/chat\.flop\.network\/api\/miner-session\/[1-9A-HJ-NP-Za-km-z]{45,50}\/session\/info(?:-proof)?$/.test(url))
+    throw new Refusal('Unexpected miner verification endpoint.');
+  let response = await request(url, init);
+  if (response.status !== 429) return response;
+  await response.body?.cancel();
+  const header = response.headers.get('Retry-After');
+  const delay = !header ? 3000 : /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  if (Number.isFinite(delay) && delay <= 10000) {
+    await pause(Math.max(1000, delay), undefined, { signal: init.signal });
+    response = await request(url, init);
+    if (response.status !== 429) return response;
+    await response.body?.cancel();
+  }
+  throw new Refusal('FLOP Chat relay rate limit (HTTP 429) during miner verification. Wait before requesting a new quote. Nothing was signed.');
+}
+
 async function probe(endpoint) {
   try {
-    const r = await fetch(endpoint + '/session/info', { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const r = await readChallenge(endpoint + '/session/info', { redirect: 'error', signal: AbortSignal.timeout(18000) });
     await r.body?.cancel();
     if (r.status !== 401 || !/^[0-9a-f]{64}$/.test(r.headers.get('x-flop-session-challenge') || '')) throw Error();
-  } catch { throw new Refusal("The miner did not answer the paid-session check. Verify the HTTPS endpoint with the operator."); }
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    throw new Refusal('The miner did not provide a session challenge. No funds were locked.');
+  }
 }
 
 function options(order, api, signer) {
@@ -162,7 +184,7 @@ async function terms(api, order, method, args, preview = false) {
     modelIdentity: { requestedSlug: order.model, registryModel: order.registryModel, registryVersion: order.registryVersion,
       modelHash: offer.model_hash, precision: offer.precision, decodePolicyHash: policy, measuredRoot: root,
       backendModelName: order.backendModelName }
-  }, fetch, AbortSignal.timeout(8000));
+  }, readChallenge, AbortSignal.timeout(25000));
   if (available < escrow + feeCeiling) {
     const error = new Refusal(`Insufficient available FLOP for ${order.model}. Spendable: ${formatRaw(available > 0n ? available : 0n)} FLOP. Escrow: ${formatRaw(escrow)} FLOP. Estimated opening fee: ${formatRaw(fee)} FLOP. Fees vary. Check again later. No funds were reserved.`);
     error.openingFee = fee;
@@ -188,6 +210,29 @@ async function terms(api, order, method, args, preview = false) {
       offer.sla.max_turns, offer.sla.reattest_every, offer.min_escrow].join('/') };
 }
 
+// Keep only the miner-signed offer used by beforeOpen in the server-side draft.
+// Recheck it against a new finalized view without another mailbox listing.
+export async function reviewedOffers(api, order, identity) {
+  const signed = order.signedOffer;
+  const invalid = () => new Refusal('The reviewed offer expired, changed or was taken. Request a fresh quote. Nothing was signed.');
+  if (!signed) throw invalid();
+  const { offer, minerSignature } = signed;
+  const head = await api.rpc.chain.getFinalizedHead();
+  const [view, header] = await Promise.all([api.at(head), api.rpc.chain.getHeader(head)]);
+  const miner = decodeAddress(order.miner);
+  if (offer.forward || !same(offer.miner, order.miner) || hex(offer.enclaveKey) !== order.enclave ||
+      hex(offer.modelHash) !== order.modelHash || hex(identity.modelHash) !== order.modelHash ||
+      offer.precision !== identity.precision || offer.precision !== order.precision ||
+      offer.expiry <= BigInt(header.number.toString()) || offer.maxDuration <= 0n || offer.maxTurns < 1 ||
+      offer.maxTurns > Number(view.consts.computeChannel.maxSettlementTurns.toString()) ||
+      offer.minEscrow > capRaw(order.cap) || offer.feeProfile !== await computeChannel.newSessionOfferFeeProfile(view) ||
+      !computeChannel.verify(miner, computeChannel.sessionOfferMessage(api.genesisHash.toU8a(), offer), minerSignature))
+    throw invalid();
+  const used = await view.query.computeChannel.usedOfferNonces(order.miner, offer.nonce);
+  if (used.isSome !== false) throw invalid();
+  return [signed];
+}
+
 export async function previewDirect(order) {
   const api = await chain();
   await probe(order.endpoint);
@@ -196,11 +241,20 @@ export async function previewDirect(order) {
     order = { ...order, cap: (await budgetAt(view, order)).budget };
   }
   const stop = new Error('preview complete');
-  let quote;
+  let quote, offers;
+  const opts = options(order, api, { address: order.address });
+  await computeChannel.ready();
+  const runtime = await createDirectSessionRuntime(opts);
   try {
-    await runDirectSession({ ...options(order, api, { address: order.address }), beforeOpen: async (method, args) => {
+    await runDirectSession({ ...opts, beforeOpen: async (method, args) => {
+      const signed = offers?.find(item => hex(item.minerSignature) === hex(args[1]));
+      if (!signed) throw new Refusal('Could not bind the selected miner offer to this quote.');
       quote = await terms(api, order, method, args, true);
+      quote.signedOffer = signed;
       throw stop;
+    } }, { ...runtime, async offers(identity) {
+      offers = await runtime.offers(identity);
+      return offers;
     } });
   } catch (e) {
     if (e !== stop) throw e;
@@ -250,7 +304,8 @@ export async function performDirect(order, pair, save) {
       return tx;
     }));
     await computeChannel.ready();
-    const relay = relayRuntime(await createDirectSessionRuntime(opts), order);
+    const relay = relayRuntime({ ...await createDirectSessionRuntime(opts),
+      offers: identity => reviewedOffers(api, order, identity) }, order);
     const runtime = guardedRuntime(relay, args => client.openChannelWithOffer(args), save);
     const result = await runDirectSession({ ...opts,
       beforeOpen: async (method, args) => {

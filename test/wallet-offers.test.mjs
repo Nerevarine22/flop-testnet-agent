@@ -4,7 +4,7 @@ import { encodeAddress } from '@polkadot/util-crypto';
 import { computeChannel } from '@flop-labs/sdk';
 import { eligibleRoutes, findWalletOffer, rankMiners, starterTarget, payoutEscrow } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
-import { costBreakdown, taskBudget } from '../direct-network.mjs';
+import { costBreakdown, taskBudget, readChallenge, reviewedOffers } from '../direct-network.mjs';
 
 const account = n => encodeAddress(new Uint8Array(32).fill(n));
 const payer = account(1), miner = account(2), hash = '0x' + 'ab'.repeat(32);
@@ -12,6 +12,51 @@ const route = { miner, enclaveKey: hash, model: 'test', minEscrowRaw: '5', expir
 const model = { id: 'test', 'x-flop': { model_hash: hash, decode_policy_hash: hash,
   price_sources: [miner, payer].map(miner_address => ({ miner_address, expires_at: new Date(1800).toISOString() })) } };
 const input = { prompt: ' Explain finality. ', cap: '0.5', endpoint: 'https://example.org', miner: payer };
+
+test('rate limiting delays one verification read and never repeats a paid endpoint', async () => {
+  const base = 'https://chat.flop.network/api/miner-session/' + miner + '/session/';
+  let calls = 0;
+  const busy = () => new Response(null, { status: 429, headers: { 'Retry-After': '4' } });
+  const request = async () => ++calls === 1 ? busy() : new Response(null, { status: 200 });
+  const result = await readChallenge(base + 'info-proof', {}, request, async ms => assert.equal(ms, 4000));
+  assert.equal(result.status, 200);
+  await assert.rejects(readChallenge(base + 'open', {}, request), /Unexpected/);
+  assert.equal(calls, 2);
+  await assert.rejects(readChallenge(base + 'info', {}, busy, async () => {}), /relay rate limit/);
+  let previews = 0;
+  const candidate = { validUntil: Date.now() + 60000 };
+  await assert.rejects(findWalletOffer(input, payer, async () => {
+    previews++;
+    throw Error('session offer discovery HTTP 429; check indexer');
+  }, async () => [candidate, candidate]), /Mailbox rate limit/);
+  assert.equal(previews, 1);
+});
+
+test('recheck verifies the reviewed miner signature, expiry and unused nonce without another listing', async () => {
+  await computeChannel.ready();
+  const fixture = computeChannel.SessionKey.fromSeed(new Uint8Array(32).fill(23));
+  const account = encodeAddress(fixture.publicKey);
+  const bytes = new Uint8Array(32).fill(171);
+  const offer = { miner: account, modelHash: bytes, precision: 2, enclaveKey: bytes,
+    minEscrow: 1n, maxTurns: 1, maxDuration: 120n, reattestEvery: 1, capacityHint: 1, expiry: 100n, nonce: 4n };
+  const minerSignature = fixture.sign(computeChannel.sessionOfferMessage(bytes, offer));
+  let used = false, height = 99;
+  const api = { genesisHash: { toU8a: () => bytes },
+    rpc: { chain: { getFinalizedHead: async () => hash, getHeader: async () => ({ number: height }) } },
+    at: async () => ({ consts: { computeChannel: { maxSettlementTurns: 10 } },
+      query: { computeChannel: { usedOfferNonces: async () => ({ isSome: used }) } } }) };
+  const order = { miner: account, modelHash: hash, enclave: hash, precision: 2, cap: '0.5', signedOffer: { offer, minerSignature } };
+  const verify = () => reviewedOffers(api, order, { modelHash: bytes, precision: 2 });
+  assert.equal((await verify())[0], order.signedOffer);
+  used = true;
+  await assert.rejects(verify(), /taken/);
+  used = false;
+  height = 100;
+  await assert.rejects(verify(), /expired/);
+  height = 99;
+  minerSignature[0] ^= 1;
+  await assert.rejects(verify(), /changed/);
+});
 
 test('starter progress uses finalized independent payments after the grant, with full precision', () => {
   const grant = { amount: 1, submittedAt: 100, confirmedAt: 150, txHash: hash };
