@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWizard } from '../wizard.mjs';
+import { createWizard, registrationLimit } from '../wizard.mjs';
 import { chooseWallet, selectedWallet, attachSigner, encryptedBackup, signingPair } from '../wizard-wallet.mjs';
 import { Keyring } from '@polkadot/keyring';
 import { ed25519Did } from '../identity.mjs';
@@ -96,7 +96,7 @@ test('registration binds one consent to the reviewed owner, call and fee', async
   let fee = '0.004', broadcasts = 0, pending = null, funded = true, time = 100;
   const wizard = createWizard({
     connect: async () => ({}), getWallet: () => ({ address: 'wallet' }), getRecord: () => pending, now: () => time,
-    plan: async (_api, address, name, stakeFlop) => ({ address, name, stakeFlop, funded, estimatedFeeFlop: fee, callHex: '0x01', tx: {} }),
+    plan: async (_api, address, name, stakeFlop) => ({ address, name, stakeFlop, funded, available: '12', required: '10.014', estimatedFeeFlop: fee, callHex: '0x01', tx: {} }),
     unlock: async () => ({ lock() {} }), submit: async () => { broadcasts++; return pending = { outcome: 'unknown' }; }
   });
   const preview = () => wizard('preview', { name: 'Atlas' });
@@ -119,6 +119,35 @@ test('registration binds one consent to the reviewed owner, call and fee', async
   await assert.rejects(submit(quote.id));
   await assert.rejects(preview());
   assert.equal(broadcasts, 1);
+});
+
+test('registration tolerates fee drift only within the displayed and confirmed limit', async () => {
+  const quote = { estimatedFeeFlop: '0.00214125066', available: '12', required: '10.01214125066', funded: true, callHex: '0x01' };
+  assert.equal(registrationLimit(quote), '0.0021626631666');
+  assert.equal(registrationLimit({ ...quote, available: quote.required }), quote.estimatedFeeFlop);
+  assert.equal(registrationLimit({ ...quote, estimatedFeeFlop: '0.1' }), '0.1001');
+  assert.equal(registrationLimit({ ...quote, available: '10.012141250660000001' }), '0.002141250660000001');
+  let changes = {}, unlocked = 0, sent = 0;
+  const run = createWizard({
+    connect: async () => ({}), getWallet: () => ({ address: 'wallet' }), getRecord: () => null,
+    plan: async (_, address, name, stakeFlop) => ({ address, name, stakeFlop, ...quote, ...changes }),
+    unlock: async () => { unlocked++; return { lock() {} }; }, submit: async () => { sent++; }
+  });
+  async function attempt(delta, override = {}) {
+    changes = {};
+    const { id, feeLimit } = await run('preview', { name: 'bob' });
+    changes = delta;
+    return run('submit', { id, feeLimit, confirm: true, ...override });
+  }
+  await assert.rejects(attempt({ estimatedFeeFlop: '0.002162663166600001' }), /above your approved limit/);
+  await assert.rejects(attempt({ estimatedFeeFlop: '0.00215' }, { feeLimit: '1' }), /above your approved limit/);
+  await assert.rejects(attempt({ estimatedFeeFlop: '0.00215' }, { feeLimit: undefined }), /above your approved limit/);
+  await assert.rejects(attempt({ funded: false }), /Available balance/);
+  await assert.rejects(attempt({ callHex: '0x02' }), /details changed/);
+  assert.equal(unlocked, 0);
+  await attempt({ estimatedFeeFlop: '0.002141828798561966' });
+  await attempt({ estimatedFeeFlop: '0.00214' });
+  assert.equal(sent, 2);
 });
 
 test('registration preview round-trips user names through the Polkadot Bytes codec', async () => {

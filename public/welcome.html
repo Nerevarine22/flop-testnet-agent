@@ -81,7 +81,8 @@
       <dl id="terms"></dl><small>The required balance includes the minimum that must remain in the wallet.</small><p>The network reserves a 10 FLOP stake and charges a separate fee. The protocol documentation does not describe a withdrawal route for this minimum stake.</p>
       <form id="sign" hidden><div id="fileBox" hidden><label for="keyfile">Encrypted Polkadot wallet JSON</label><input id="keyfile" type="file" accept=".json,application/json"></div>
       <div id="pwBox"><label for="unlock">Wallet password</label><input id="unlock" type="password" autocomplete="off"></div>
-      <label class="consent"><input id="consent" type="checkbox" required> I authorize the 10 FLOP stake and the displayed estimated fee.</label>
+      <small>The app rechecks the fee before signing. The review limit allows up to 1% extra, capped at 0.0001 FLOP above the estimate. The network sets the actual fee at inclusion.</small>
+      <label class="consent"><input id="consent" type="checkbox" required> I authorize the 10 FLOP stake if the updated fee estimate is within the displayed limit.</label>
       <button class="primary">Sign and register</button></form>
       <details id="external" hidden><summary>Use an external signer</summary><p>Paste the call into your Testnet wallet. Check the name, stake and owner before signing. Once finalized, check the profile below.</p><code id="call"></code></details>
       <button id="change" class="back">Edit name</button><button id="recheck" class="back">Check profile</button></section>

@@ -493,7 +493,8 @@ async function reviewName() {
   show('review', 4);
   rows('terms', [["Agent name", preview.name], ["Wallet", preview.address], ["Balance", preview.freeFlop + ' FLOP'],
     ["Stake to reserve", preview.stakeFlop + ' FLOP'], ["Estimated fee", preview.estimatedFeeFlop + ' FLOP'],
-    ["Available balance required", preview.required + ' FLOP']]);
+    ["Pre-sign fee limit", preview.feeLimit + ' FLOP'],
+    ["Balance required at the current estimate", preview.required + ' FLOP']]);
   el('sign').hidden = !preview.funded;
   el('sign').reset();
   el('fileBox').hidden = state.signer !== 'external';
@@ -521,7 +522,7 @@ el('sign').onsubmit = e => { e.preventDefault(); run("Signing and submitting onc
     try { keyfile = JSON.parse(await file.text()); } catch { throw Error("Invalid JSON file."); }
     if (!keyfile?.encoded || !keyfile.encoding?.type?.includes('xsalsa20-poly1305')) throw Error("Choose an encrypted Polkadot JSON backup.");
   }
-  const data = { id: preview.id, confirm: el('consent').checked, password: el('unlock').value, keyfile };
+  const data = { id: preview.id, feeLimit: preview.feeLimit, confirm: el('consent').checked, password: el('unlock').value, keyfile };
   el('sign').reset();
   el('sign').hidden = true;
   try { await terminal(await action('submit', data)); }
