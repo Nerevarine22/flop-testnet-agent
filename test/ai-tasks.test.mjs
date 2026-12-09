@@ -7,7 +7,7 @@ const read = file => readFileSync(new URL('../public/' + file, import.meta.url),
 const html = read('orders.html');
 const script = read('funding-progress.js') + read('orders.js');
 
-async function page(pathname) {
+async function page(pathname, orders = []) {
   const nodes = new Map();
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) {
     assert.ok(!nodes.has(id), 'Duplicate ID ' + id);
@@ -20,7 +20,7 @@ async function page(pathname) {
   const requests = [];
   const fixtures = {
     '/api/setup': { address: 'owner', signer: 'local' },
-    '/api/orders': { orders: [] },
+    '/api/orders': { orders },
     '/api/orders/quote': { address: 'owner', cap: '0.01', fee: '0.02', autoEscrow: true,
       costs: { total: '0.03', miner: '0.0085', timeout: '0.015' } },
     '/api/setup/faucet-rules': { address: 'owner', lastGrant: { submittedAt: 1, confirmedAt: 2 },
@@ -30,7 +30,9 @@ async function page(pathname) {
     ] } }
   };
   runInNewContext(script, {
-    document: { getElementById: el, querySelectorAll: () => [], createElement: () => ({}) },
+    document: { getElementById: el, querySelectorAll: () => [], createElement: () => ({
+      append() {}, replaceChildren() {}, dataset: {}, classList: { add() {} }
+    }) },
     location, history: { replaceState: (_, __, path) => { location.hash = new URL(path, 'http://localhost').hash; } },
     window: { addEventListener: (_, fn) => { change = fn; } },
     setInterval() {}, initializeBroker() { starts++; },
@@ -42,6 +44,19 @@ async function page(pathname) {
   await new Promise(resolve => setImmediate(resolve));
   return { el, requests, starts: () => starts, go(hash) { location.hash = hash; change(); } };
 }
+
+test('refund-only history keeps the task form visible and identifies locked escrow', async () => {
+  const prior = { address: 'owner', phase: 'unknown', stage: 'session', networkState: 'Open',
+    channelId: 'channel', cap: '0.01', refundOnly: true };
+  const { el, requests } = await page('/orders', [prior]);
+  assert.equal(el('taskForm').hidden, false);
+  assert.equal(el('newTask').hidden, false);
+  assert.match(el('orderGate').textContent, /0.01 FLOP remains locked/);
+  assert.equal(requests.length, 0);
+  const active = await page('/orders', [{ ...prior, refundOnly: false, stage: 'inference', running: true }]);
+  assert.equal(active.el('taskForm').hidden, true);
+  assert.match(active.el('orderGate').textContent, /previous order/);
+});
 
 test('cost review ignores a collapsed manual amount, shows refund risk and never submits', async () => {
   for (const open of [false, true]) {

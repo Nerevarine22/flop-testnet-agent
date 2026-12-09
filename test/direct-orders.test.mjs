@@ -77,6 +77,44 @@ function fixture(t, overrides = {}) {
     inspect: async () => ({}), ...overrides };
   return { orders: createOrders(directory, deps), directory, deps };
 }
+test('an unsent handshake can wait for refund separately, with a fresh check before another order', async t => {
+  const { directory, deps } = fixture(t);
+  const row = { id: 'prior', address, channelId, phase: 'unknown', stage: 'session',
+    openingTx: 'opening', networkState: 'Open', timeoutBlock: 100, cap: '0.01' };
+  const file = join(directory, 'direct-orders.json');
+  for (const patch of [{ stage: 'inference' }, { recovery: {} }, { uncertainSettlement: true },
+    { networkState: 'Settling' }, { finalizeAttempt: 'tx' }, { openingTx: null }]) {
+    writeFileSync(file, JSON.stringify([{ ...row, ...patch }]));
+    assert.equal(createOrders(directory, deps).list()[0].refundOnly, false);
+  }
+  writeFileSync(file, JSON.stringify([row]));
+  let state = {}, sends = 0;
+  const orders = createOrders(directory, { ...deps, inspect: async () => state,
+    perform: async () => { sends++; } });
+  assert.equal(orders.list()[0].refundOnly, true);
+  const { id } = await orders.quote(task);
+  await assert.rejects(orders.submit({ id, confirm: true }), /verify the previous channel/);
+  state = { networkState: 'Open', height: 110, operation: 'timeout', finalizeFee: '10' };
+  await orders.submit({ id, confirm: true });
+  assert.equal(sends, 1);
+  const prior = orders.list().find(r => r.id === 'prior');
+  assert.equal(prior.operation, 'timeout');
+  assert.equal(prior.phase, 'unknown');
+  assert.equal(prior.refundOnly, true);
+});
+
+test('a higher target payout needs explicit consent before unlocking the wallet', async t => {
+  let unlocked = false;
+  const { orders } = fixture(t, {
+    selectOffer: async () => ({ task: { ...task, address, targetPayout: true, cap: '0.588235295' },
+      details: { fee: '0.01', feeCeiling: '10000000000000000', costs: { taskMinimum: '0.01' } } }),
+    unlock: async () => { unlocked = true; }
+  });
+  const quote = await orders.quote({ prompt: task.prompt });
+  await assert.rejects(orders.submit({ id: quote.id, confirm: true }), /Confirm the chosen payout/);
+  assert.equal(unlocked, false);
+});
+
 test('starter target is server controlled and changed progress stops signing', async t => {
   let target = { remaining: '0.5' }, unlocked = false;
   const { orders } = fixture(t, {

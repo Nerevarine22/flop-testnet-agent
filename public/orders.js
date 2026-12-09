@@ -5,6 +5,7 @@ const phases = {
   failed: "Stopped before submission", rejected: "Channel opening declined", paid: "Payment confirmed", closed: "Channel closed without verified payment"
 };
 const terminal = r => ['paid','closed','failed','rejected'].includes(r.phase);
+const blocksTask = r => r.running || (!terminal(r) && !r.refundOnly);
 const stages = { recheck: 'Rechecking miner history, signed terms and fee', opening: 'Waiting for channel finality',
   identity: 'Verifying the miner and model', session: 'Connecting to the miner', inference: 'Waiting for a verified reply',
   verified: 'Reply verified · checking capacity for settlement', settlement: 'Waiting for miner settlement' };
@@ -101,7 +102,7 @@ function showCost(data) {
   let progress = 'Only finalized miner payouts count toward a refill. Check Funding for eligibility.';
   if (refillMinimum && costs.miner != null && flopUnits(costs.miner) < flopUnits(refillMinimum))
     progress = 'The estimated payout alone is below the ' + refillMinimum + ' FLOP spending minimum. Check previous payments in Funding.';
-  if (data.starterTarget) {
+  if (data.targetPayout && data.starterTarget) {
     const t = data.starterTarget;
     progress = 'Starter grant · ' + t.paid + ' of ' + t.minimum + ' FLOP already paid. Estimated miner payout: ' +
       costs.miner + ' FLOP. This covers the remaining ' + t.remaining + ' FLOP if finalized. The faucet decides eligibility for ' + t.refill + ' FLOP.';
@@ -117,6 +118,13 @@ function review(data) {
   approval = data;
   const opening = !data.channelId;
   showCost(data);
+  const premium = opening && data.targetPayout && data.costs?.taskMinimum != null &&
+    flopUnits(data.cap) > flopUnits(data.costs.taskMinimum);
+  el('payoutConfirm').hidden = !premium;
+  el('payoutConsent').checked = false;
+  el('payoutConsent').required = !!premium;
+  el('payoutConsentText').textContent = premium ? 'I choose ' + data.cap + ' FLOP escrow for this task. The estimated minimum is ' +
+    data.costs.taskMinimum + ' FLOP. I can go back and select Lowest task price instead.' : '';
   el('taskForm').hidden = true;
   const refund = data.operation === 'timeout';
   el('reviewHeading').textContent = opening ? 'Review wallet payment' : operations[data.operation];
@@ -190,7 +198,15 @@ function addNextStep(article, r) {
   }
 }
 function draw() {
-  el('taskForm').hidden = !!approval || !setup.address || setup.signer === 'external' || orders.some(r => !terminal(r) || r.running);
+  const blocking = orders.find(blocksTask);
+  const locked = orders.filter(r => r.refundOnly);
+  const gate = el('orderGate');
+  gate.hidden = !!approval || (!blocking && !locked.length);
+  gate.textContent = blocking ? orderStatus(blocking) + '. Check the previous order in Order history before starting another task.'
+    : locked.length ? 'You can start a new task. ' + flopText(locked.reduce((sum, row) => sum + flopUnits(row.cap), 0n)) +
+      ' FLOP remains locked from earlier failed handshakes. Refunds are separate and require your approval in Order history.' : '';
+  el('taskForm').hidden = !!approval || !setup.address || setup.signer === 'external' || !!blocking;
+  el('newTask').hidden = el('taskForm').hidden || !orders.length;
   el('history').hidden = !!approval;
   el('emptyHistory').hidden = !!orders.length;
   const expanded = new Set([...el('entries').querySelectorAll('details[open]')].map(d => d.dataset.order));
@@ -294,7 +310,7 @@ async function refresh(id) {
   const paidBefore = new Set(orders.filter(r => r.phase === 'paid').map(r => r.id));
   orders = (await get('/api/orders')).orders.filter(order => order.address === setup.address);
   draw();
-  const active = id || orders.find(r => !terminal(r) && r.channelId)?.id;
+  const active = id || orders.find(r => blocksTask(r) && r.channelId)?.id;
   if (active) {
     const row = await action('check', { id: active });
     orders = orders.map(r => r.id === row.id ? row : r);
@@ -306,7 +322,8 @@ el('taskForm').onsubmit = e => {
   e.preventDefault();
   run(async () => {
     el('notice').textContent = 'Comparing reliable miners, signed offers and opening fees. This may take a minute. No funds are locked.';
-    const data = await action('quote', { prompt: el('wallet-prompt').value, cap: el('walletAdvanced').open ? el('wallet-cap').value.trim() : undefined,
+    const data = await action('quote', { prompt: el('wallet-prompt').value, pricing: el('pricing').value,
+      cap: el('walletAdvanced').open ? el('wallet-cap').value.trim() : undefined,
       maxTokens: Number(el('maxTokens').value) }).finally(refreshFees);
     el('notice').textContent = 'Signed offer verified. Review the payment before sending.';
     review(data);
@@ -329,7 +346,7 @@ el('approve').onsubmit = e => {
     const opening = !data.channelId;
     await action(opening ? 'submit' : 'finalize', { id: data.id, confirm: true, fee: data.finalizeFee, keyfile, password,
       operation: data.operation, reviewedFee: opening ? data.reviewedFee : data.finalizeFee,
-      acceptHighFee: el('feeConsent').checked, confirmRefund: el('refundConsent').checked });
+      acceptHighFee: el('feeConsent').checked, acceptPayout: el('payoutConsent').checked, confirmRefund: el('refundConsent').checked });
     history.replaceState(null, '', '/orders#history');
     dismiss();
     el('notice').textContent = opening ? 'Order saved. Follow the payment and reply below.' : "Transaction submitted. Check the original channel below.";
@@ -351,6 +368,7 @@ async function load() {
 async function showFunding() {
   refillTarget = null;
   refillMinimum = null;
+  el('starterPricing').hidden = true;
   const text = el('progressText'), meter = el('refillMeter'), hint = el('progressHint');
   meter.hidden = true;
   if (!setup.address) {
@@ -374,14 +392,19 @@ async function showFunding() {
     const target = flopUnits(minimum);
     if (uncertain && spent < target) throw Error();
     refillTarget = { address: setup.address, remaining: target - spent };
+    if (spent < target && grant.amount != null && String(grant.amount) === String(policy.terms.first)) {
+      el('starterPricing').hidden = false;
+      el('pricingHint').textContent = 'Target payout: ' + flopText(target - spent) +
+        ' FLOP to the miner after the protocol share. This can cost more than the lowest task price.';
+    }
     text.textContent = flopText(spent) + ' / ' + minimum + ' FLOP';
     meter.value = Math.min(100, Number(spent * 10000n / target) / 100);
     meter.hidden = false;
     hint.textContent = spent >= target
       ? 'Spending minimum reached. The faucet checks your eligibility and available funds.'
       : grant.amount != null && String(grant.amount) === String(policy.terms.first)
-      ? 'Starter grant · Automatic pricing looks for the lowest total with at least ' + flopText(target - spent) +
-        ' FLOP going to the miner. Only finalized payouts count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and network fees do not count.'
+      ? 'Starter grant · ' + flopText(target - spent) +
+        ' FLOP remaining. Only finalized miner payouts count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and network fees do not count.'
       : 'Finalized miner payments since your last grant count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and fees are excluded.';
   } catch {
     text.textContent = 'Progress unavailable';
@@ -416,7 +439,14 @@ function showMode() {
 if (location.pathname === '/workspace') history.replaceState(null, '', '/orders#broker');
 window.addEventListener('hashchange', showMode);
 showMode();
-setInterval(() => { if (!document.hidden && !el('walletPanel').hidden && !busy) void refreshFees(); }, 30000);
+let refundCursor = 0;
 setInterval(() => {
-  if (!document.hidden && !busy && !approval && setup && orders.some(r => !terminal(r))) run(() => refresh());
+  if (document.hidden || el('walletPanel').hidden || busy || approval) return;
+  void refreshFees();
+  const waiting = orders.filter(r => r.refundOnly && !r.finalizeFee);
+  if (waiting.length && !orders.some(blocksTask) && location.hash === '#history')
+    run(() => refresh(waiting[refundCursor++ % waiting.length].id));
+}, 30000);
+setInterval(() => {
+  if (!document.hidden && !busy && !approval && setup && orders.some(blocksTask)) run(() => refresh());
 }, 10000);

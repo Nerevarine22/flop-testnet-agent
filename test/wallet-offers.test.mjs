@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { computeChannel } from '@flop-labs/sdk';
-import { eligibleRoutes, findWalletOffer, rankMiners, starterTarget } from '../wallet-offers.mjs';
+import { eligibleRoutes, findWalletOffer, rankMiners, starterTarget, payoutEscrow } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
 import { costBreakdown, taskBudget } from '../direct-network.mjs';
 
@@ -26,7 +26,39 @@ test('starter progress uses finalized independent payments after the grant, with
   assert.throws(() => starterTarget(payer, grant, terms, [], [{ phase: 'paid' }]), /history/);
 });
 
-test('starter selection filters by net payout, then minimizes total without inflating a cheap offer', async () => {
+test('target pricing rounds up the net payout, skips oversized routes and counts opening fees', async () => {
+  const escrow = payoutEscrow('0.5', 850n);
+  assert.equal(escrow, '0.588235295');
+  assert.equal(payoutEscrow('0.25', 850n), '0.294117648');
+  assert.throws(() => payoutEscrow('0.5', null), /share/);
+  const first = { prompt: input.prompt, starterTarget: { remaining: '0.5' } };
+  const routes = ['3500000000000000000', '10000000000000000'].map(minimum =>
+    ({ minimum, validUntil: Date.now() + 60000 }));
+  let calls = 0;
+  const preview = async task => {
+    calls++;
+    return { escrow: task.targetPayout ? escrow : task.cap, fee: '0.012',
+      costs: { miner: task.targetPayout ? '0.50000000075' : '0.0085', remaining: '0.38' } };
+  };
+  assert.equal((await findWalletOffer(first, payer, preview, async () => routes)).task.cap, escrow);
+  assert.equal(calls, 1);
+  assert.equal((await findWalletOffer({ ...first, pricing: 'lowest' }, payer, preview, async () => routes)).task.cap, '0.01');
+  await assert.rejects(findWalletOffer(first, payer, async t => ({ ...await preview(t), fee: '0.07' }), async () => routes), /0.65/);
+  await assert.rejects(findWalletOffer(first, payer, async t => ({ ...await preview(t),
+    costs: { miner: '0.5', remaining: '0.02' } }), async () => routes), /reserve/);
+});
+
+test('short-lived routes require matching fresh terms and never extend the quote past two minutes', async () => {
+  const now = Date.now();
+  const candidate = { miner, minimum: '10000000000000000', validUntil: now + 10000 };
+  const quote = extra => findWalletOffer({ prompt: 'Review my homework.' }, payer,
+    async () => ({ quotedAt: now, fee: '0.01' }), async () => [candidate],
+    async () => [{ ...candidate, validUntil: now + 300000, ...extra }]);
+  assert.equal((await quote({})).task.validUntil, now + 120000);
+  await assert.rejects(quote({ minimum: '3500000000000000000' }), /expired or changed/);
+});
+
+test('starter selection filters by net payout, then minimizes total', async () => {
   const routes = ['0.01', '0.5', '0.6', '0.61'].map((amount, i) => ({
     miner: i, minimum: String(BigInt(amount.split('.')[1].padEnd(18, '0'))), validUntil: Date.now() + 60000
   }));

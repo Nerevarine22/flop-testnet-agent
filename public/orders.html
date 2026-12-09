@@ -20,6 +20,7 @@
 <section id="walletPanel" aria-label="Wallet payment">
 <div class="task-layout">
 <div>
+<p id="orderGate" class="order-update" role="status" hidden></p>
 <form class="guide panel" id="taskForm" hidden>
   <h2>What do you need help with?</h2>
   <label for="taskExample">Start with an example</label>
@@ -40,11 +41,20 @@
   <textarea id="wallet-prompt" rows="5" maxlength="8000" placeholder="Describe your task or ask a question…" required></textarea>
   <label for="maxTokens">Maximum reply length</label>
   <select id="maxTokens"><option>128</option><option selected>512</option><option>1024</option><option>2048</option></select>
+  <div id="starterPricing" hidden>
+    <label for="pricing">Miner payment</label>
+    <select id="pricing">
+      <option value="target">Target the remaining miner payout</option>
+      <option value="lowest">Lowest task price</option>
+    </select>
+    <small id="pricingHint"></small>
+  </div>
+  <small>Automatic limit · 0.65 FLOP including the opening fee. At least 0.05 FLOP stays available for recovery.</small>
   <details id="walletAdvanced">
     <summary>Advanced · Manual escrow</summary>
     <label for="wallet-cap">Session escrow, FLOP</label>
     <input id="wallet-cap" inputmode="decimal" placeholder="Automatic" autocomplete="off">
-    <small>A manual amount overrides the starter payout target and may be spent in full. Leave blank or close Advanced to use automatic pricing.</small>
+    <small>A manual escrow overrides the automatic limit and payout target. The full amount may be spent, plus fees. Leave blank or close Advanced to restore automatic pricing.</small>
   </details>
   <p>We compare escrow plus the opening fee across verified offers. Each miner needs at least 5 completed channels for the model and at least 80% paid in the sampled history.</p>
   <small>Your task stays local until you approve sending it through the FLOP Chat relay.</small>
@@ -62,6 +72,7 @@
     </div>
     <dl id="terms"></dl>
     <p id="reviewHint"></p>
+    <label id="payoutConfirm" hidden><input type="checkbox" id="payoutConsent"> <span id="payoutConsentText"></span></label>
     <label id="refundConfirm" hidden><input type="checkbox" id="refundConsent"> Request the escrow refund and pay its separate network fee.</label>
     <label class="fee-warning" id="feeConfirm" hidden><input type="checkbox" id="feeConsent"> <span id="feeConsentText"></span></label>
     <label id="fileField" hidden>Encrypted wallet JSON<input id="keyfile" type="file" accept=".json,application/json"></label>
@@ -83,7 +94,7 @@
   <a href="/#funding" id="fundingLink">View funding steps →</a>
 </aside>
 </div>
-  <section class="guide panel" id="history" hidden><h2>Order history</h2><p id="emptyHistory" hidden>No orders for this wallet yet.</p><div id="entries"></div></section>
+  <section class="guide panel" id="history" hidden><h2>Order history</h2><a id="newTask" href="#taskForm" hidden>New task ↑</a><p id="emptyHistory" hidden>No orders for this wallet yet.</p><div id="entries"></div></section>
 </section>
 <section class="broker" id="brokerPanel" aria-label="Broker API" hidden>
     <div class="workspace">

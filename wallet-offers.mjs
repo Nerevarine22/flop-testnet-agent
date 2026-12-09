@@ -99,11 +99,18 @@ export function escrowText(raw) {
   return formatRaw(((raw + 999999999n) / 1000000000n) * 1000000000n);
 }
 
-function units(value) {
+export function units(value) {
   if (typeof value !== 'string' || !/^\d+(\.\d{1,18})?$/.test(value))
     throw new Refusal('Cannot verify the payout amount. Check Funding before spending.');
   const [whole, fraction = ''] = value.split('.');
   return BigInt(whole + fraction.padEnd(18, '0'));
+}
+
+export const automaticLimit = '0.65';
+export function payoutEscrow(remaining, share) {
+  if (share == null || share <= 0n || share > 1000n)
+    throw new Refusal('Cannot verify the miner share. No wallet payment was prepared.');
+  return escrowText((units(remaining) * 1000n + share - 1n) / share);
 }
 
 export function starterTarget(address, grant, rules, payments, orders = []) {
@@ -124,34 +131,50 @@ export function starterTarget(address, grant, rules, payments, orders = []) {
     grantTx: grant.txHash, refill: rules.refill };
 }
 
-export async function findWalletOffer(input, address, preview, discover = rankedRoutes) {
+export async function findWalletOffer(input, address, preview, discover = rankedRoutes, reload = walletRoutes) {
   const { prompt, maxTokens = 512 } = input;
   const cap = input.cap === '' || input.cap == null ? null : input.cap;
   const target = cap === null ? input.starterTarget : null;
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 ||
       ![128, 512, 1024, 2048].includes(maxTokens) || (cap !== null && !capRaw(cap)))
     throw new Refusal('Enter a task, a positive escrow limit and a valid output length.');
-  const routes = await discover(address, cap);
-  if (!routes.length) throw new Refusal('No current wallet route fits this escrow limit. Check again later.');
-  let costError, lastReason, belowTarget = false;
+  const limit = capRaw(automaticLimit);
+  const routes = await discover(address, cap ?? automaticLimit);
+  const overBudget = 'No verified offer fits the automatic limit of ' + automaticLimit +
+    ' FLOP including the opening fee and still leaves a recovery reserve. No funds were locked.';
+  if (!routes.length) throw new Refusal(cap === null ? overBudget : 'No current wallet route fits this escrow limit. Check again later.');
+  let costError, lastReason, belowTarget = false, exceeded = false;
   const quotes = [];
   const minimum = r => cap === null ? BigInt(r.minimum) : capRaw(cap);
   // A route whose escrow alone exceeds our best live total cannot win.
   routes.sort((a,b) => minimum(a) < minimum(b) ? -1 : minimum(a) > minimum(b) ? 1 : 0);
   for (const route of routes) {
+    // Leave time for review instead of exhausting the lifetime of a verified quote.
+    if (quotes.some(q => q.details.quotedAt && Date.now() - q.details.quotedAt > 30000)) break;
     if (route.validUntil <= Date.now()) continue;
+    if (cap === null && minimum(route) >= limit) { exceeded = true; continue; }
     if (quotes.some(q => q.task.validUntil > Date.now() && q.total < minimum(route))) break;
-    const task = { ...route, address, prompt: prompt.trim(), cap: cap ?? escrowText(minimum(route)), autoEscrow: cap === null, maxTokens };
+    const task = { ...route, address, prompt: prompt.trim(), cap: cap ?? escrowText(minimum(route)), autoEscrow: cap === null,
+      starterTarget: target, targetPayout: !!target && input.pricing !== 'lowest', maxTokens };
     try {
       const details = await preview(task);
-      if (target && (details.costs?.miner == null || units(details.costs.miner) < units(target.remaining))) {
+      if (task.targetPayout && (details.costs?.miner == null || units(details.costs.miner) < units(target.remaining))) {
         belowTarget = true;
         continue;
       }
       if (task.autoEscrow && details.escrow != null) task.cap = details.escrow;
       const fee = BigInt(details.feeRaw ?? details.feeCeiling ?? capRaw(details.fee));
       if (fee < 0n || !capRaw(task.cap) || capRaw(task.cap) < minimum(route)) continue;
-      quotes.push({ task, details, total: capRaw(task.cap) + fee });
+      const total = capRaw(task.cap) + fee;
+      if (task.autoEscrow) {
+        const reserve = details.costs?.timeout == null ? 0n : units(details.costs.timeout);
+        if (total > limit || (details.costs?.remaining != null &&
+            units(details.costs.remaining) < (reserve > units('0.05') ? reserve : units('0.05')))) {
+          exceeded = true;
+          continue;
+        }
+      }
+      quotes.push({ task, details, total });
     } catch (error) {
       if (error instanceof computeChannel.FeeMultiplierExceededError) throw new Refusal(describeFailure(error));
       if (error instanceof Refusal) lastReason = error.message;
@@ -159,12 +182,24 @@ export async function findWalletOffer(input, address, preview, discover = ranked
           (!costError || (error.total ?? error.openingFee) < (costError.total ?? costError.openingFee))) costError = error;
     }
   }
-  const live = quotes.filter(q => q.task.validUntil > Date.now()).sort((a,b) =>
+  const live = quotes.sort((a,b) =>
     a.total === b.total ? (b.task.history?.score ?? 0) - (a.task.history?.score ?? 0) : a.total < b.total ? -1 : 1);
-  if (live.length) {
-    const { task, details } = live[0];
+  let renewed;
+  for (const { task, details } of live) {
+    if (details.quotedAt && task.validUntil < Date.now() + 30000) {
+      renewed ??= await reload(address, cap ?? automaticLimit);
+      const match = renewed.find(r => ['miner', 'model', 'modelHash', 'enclave', 'policy', 'endpoint', 'precision',
+        'minimum', 'promptRate', 'replyRate', 'registryModel', 'registryVersion', 'backendModelName']
+        .every(k => r[k] === task[k]));
+      if (!match) continue;
+      task.validUntil = match.validUntil;
+    }
+    if (details.quotedAt) task.validUntil = Math.min(task.validUntil, details.quotedAt + 120000);
+    if (task.validUntil <= Date.now()) continue;
     return { task: { ...task, starterTarget: target }, details };
   }
+  if (live.length) throw new Refusal('The verified offers expired or changed. Refresh the quote. No funds were locked.');
+  if (exceeded) throw new Refusal(overBudget);
   if (belowTarget) throw new Refusal('No affordable verified offer pays the miner at least ' +
     target.remaining + ' FLOP for this task. No funds were locked. Check Funding or review a smaller payment under Advanced.');
   if (costError) throw costError;

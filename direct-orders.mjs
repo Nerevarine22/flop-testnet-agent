@@ -6,7 +6,7 @@ import { formatRaw, verifyPayment } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
 import { checkDirect, finalizeDirect, performDirect, previewDirect } from './direct-network.mjs';
-import { findWalletOffer } from './wallet-offers.mjs';
+import { findWalletOffer, units } from './wallet-offers.mjs';
 import { feeCheck, normalFee, describeFailure } from './wallet-guard.mjs';
 
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
@@ -17,6 +17,16 @@ export function createOrders(directory, {
   const file = join(directory, 'direct-orders.json');
   let rows = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
   const drafts = new Map(), running = new Set(), checking = new Map();
+  // The SDK cannot send a turn until the session handshake has succeeded.
+  // Keep the open escrow recoverable without treating it as an in-flight task.
+  function refundOnly(row) {
+    return !running.has(row.id) && row.phase === 'unknown' && row.stage === 'session' &&
+      row.networkState === 'Open' && !!row.channelId && !!row.openingTx && !!row.timeoutBlock &&
+      !row.reply && !row.recovery && !row.evidence && !row.uncertainSettlement &&
+      !row.finalizeAttempt && !row.forceAttempt && !row.settlementTx;
+  }
+  const blocked = address => rows.some(r => r.address === address &&
+    (running.has(r.id) || (!finished(r) && !refundOnly(r))));
   function commit(next) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const temp = file + '.' + randomUUID();
@@ -37,7 +47,7 @@ export function createOrders(directory, {
     const { recovery, ...publicRow } = row;
     const receipt = recovery?.receipt;
     const completionTokens = computeChannel.decodeJournalValue(receipt?.completionTokens)?.toString();
-    return { ...publicRow, highFee: !!row.finalizeFee && BigInt(row.finalizeFee) > normalFee,
+    return { ...publicRow, refundOnly: refundOnly(row), highFee: !!row.finalizeFee && BigInt(row.finalizeFee) > normalFee,
       maxTokens: row.maxTokens ?? 128, finishReason: receipt?.finishReason, completionTokens,
       running: running.has(row.id), finalizeFeeFLOP: row.finalizeFee ? formatRaw(row.finalizeFee) : null };
   }
@@ -98,15 +108,23 @@ export function createOrders(directory, {
       const q = drafts.get(input.id);
       if (!q || q.address !== w.address || q.expires <= Date.now()) throw new Refusal("Offer expired. Request a new estimate.");
       feeCheck(q.feeCeiling, input);
+      if (q.targetPayout && q.costs?.taskMinimum != null && units(q.cap) > units(q.costs.taskMinimum) && input.acceptPayout !== true)
+        throw new Refusal('Confirm the chosen payout above the estimated minimum or select Lowest task price.');
       if (q.autoEscrow && JSON.stringify(await targetFor(w.address)) !== JSON.stringify(q.starterTarget))
         throw new Refusal('Faucet progress changed. Review a fresh quote before signing.');
-      if (rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
+      for (const r of rows.filter(r => r.address === w.address && refundOnly(r))) {
+        const refreshed = await inspect(r);
+        if (!refreshed.networkState && !finished(refreshed))
+          throw new Refusal('Could not verify the previous channel. Check payment before signing.');
+        save(r.id, refreshed);
+      }
+      if (blocked(w.address))
         throw new Refusal("Check the outcome of the previous order first.");
       const pair = await pairFor(w, input);
       try {
         const duplicate = rows.find(r => r.id === q.id);
         if (duplicate) { pair.lock(); return summary(duplicate); }
-        if (q.expires <= Date.now() || rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
+        if (q.expires <= Date.now() || blocked(w.address))
           throw new Refusal("Refresh the order and check the previous payment.");
         const { id, address, miner, model, endpoint, cap, fee, maxTokens, startBlock } = q;
         commit([{ id, address, miner, model, endpoint, cap, fee, history: q.history, maxTokens, startBlock,

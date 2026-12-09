@@ -5,7 +5,7 @@ import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
-import { walletRoutes, rankMiners, escrowText } from './wallet-offers.mjs';
+import { walletRoutes, rankMiners, escrowText, payoutEscrow, automaticLimit } from './wallet-offers.mjs';
 import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
 import { relayRuntime } from './relay-session.mjs';
 // SDK 0.16.0 accepts a runtime but does not re-export its factory.
@@ -108,7 +108,13 @@ export function taskBudget(order, base, price) {
 
 async function budgetAt(view, order) {
   const price = await computeChannel.readModelPricePerGn(view, order.modelHash);
-  return taskBudget(order, view.consts.computeChannel.basePerTurn, price);
+  const base = taskBudget(order, view.consts.computeChannel.basePerTurn, price);
+  if (!order.targetPayout) return { budget: base, taskMinimum: base };
+  const share = view.consts.computeChannel.inferenceFeeMinerSharePpt;
+  const target = payoutEscrow(order.starterTarget.remaining, share == null ? null : BigInt(share.toString()));
+  if (capRaw(base) > capRaw(target))
+    throw new Refusal('The miner minimum exceeds the requested payout budget. Try another offer later.');
+  return { budget: target, taskMinimum: base };
 }
 
 export function costBreakdown(escrow, fee, available, share, timeoutFee, finalizeFee) {
@@ -129,7 +135,9 @@ async function terms(api, order, method, args, preview = false) {
     throw new Refusal('The signed offer differs from the selected route.');
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
-  const budget = await budgetAt(view, order);
+  const { budget, taskMinimum } = await budgetAt(view, order);
+  if (order.targetPayout && budget !== order.cap)
+    throw new Refusal('The payout rate changed. Review a fresh quote.');
   if (capRaw(order.cap) < capRaw(budget))
     throw new Refusal('This task needs an estimated escrow of ' + budget + ' FLOP. Use automatic escrow or shorten the reply.');
   const [capacity, account, header, calibration] = await Promise.all([
@@ -147,6 +155,8 @@ async function terms(api, order, method, args, preview = false) {
   const feeCeiling = fee;
   const frozen = BigInt(account.data.frozen), keepAlive = BigInt(view.consts.balances.existentialDeposit);
   const available = BigInt(account.data.free) - (frozen > keepAlive ? frozen : keepAlive);
+  if (order.autoEscrow && (escrow + feeCeiling > capRaw(automaticLimit) || available - escrow - feeCeiling < normalFee))
+    throw new Refusal('This offer exceeds the automatic budget or leaves less than 0.05 FLOP for recovery. No funds were locked.');
   await computeChannel.fetchSessionInfoEvidence(order.endpoint, {
     genesisHash: api.genesisHash.toU8a(), account: decodeAddress(order.miner), enclaveKey: offer.enclave_key,
     modelIdentity: { requestedSlug: order.model, registryModel: order.registryModel, registryVersion: order.registryVersion,
@@ -159,7 +169,7 @@ async function terms(api, order, method, args, preview = false) {
     error.total = escrow + fee;
     throw error;
   }
-  if (Date.now() >= order.validUntil) throw new Refusal('The wallet route expired. Refresh the quote.');
+  if (!preview && Date.now() >= order.validUntil) throw new Refusal('The wallet route expired. Refresh the quote.');
   const channelId = hex(computeChannel.channelIdV1(api.genesisHash.toU8a(), decodeAddress(order.address),
     decodeAddress(order.miner), offer.nonce));
   const split = view.consts.computeChannel.inferenceFeeMinerSharePpt;
@@ -171,9 +181,9 @@ async function terms(api, order, method, args, preview = false) {
       catch { return null; }
     };
     const [timeout, finalize] = await Promise.all([estimate('timeout'), estimate('finalize')]);
-    costs = costBreakdown(escrow, fee, available, share, timeout, finalize);
+    costs = { ...costBreakdown(escrow, fee, available, share, timeout, finalize), taskMinimum };
   }
-  return { costs, escrow: order.cap, fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
+  return { costs, quotedAt: Date.now(), escrow: order.cap, fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
     channelId, identity: [hex(root), hex(policy), order.enclave, method, args[8], share, offer.sla.max_duration,
       offer.sla.max_turns, offer.sla.reattest_every, offer.min_escrow].join('/') };
 }
@@ -183,7 +193,7 @@ export async function previewDirect(order) {
   await probe(order.endpoint);
   if (order.autoEscrow) {
     const view = await api.at(await api.rpc.chain.getFinalizedHead());
-    order = { ...order, cap: await budgetAt(view, order) };
+    order = { ...order, cap: (await budgetAt(view, order)).budget };
   }
   const stop = new Error('preview complete');
   let quote;
