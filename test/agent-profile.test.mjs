@@ -1,8 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentSnapshot, indexedMinerSpending, minerSpending } from '../agent-profile.mjs';
+import { agentSnapshot, dashboardSnapshot, indexedMinerSpending, minerSpending } from '../agent-profile.mjs';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { genesis } from '../chain.mjs';
+
+test('dashboard retries failed reads without mixing finalized blocks or inventing a zero', async () => {
+  const limited = async () => { throw Error('429'); };
+  const partial = async () => ({ block: 'a', balance: null, profiles: [] });
+  const good = async () => ({ block: 'b', balance: { available: '0' }, profiles: null });
+  assert.deepEqual(await dashboardSnapshot('wallet', limited, good), await good());
+  assert.deepEqual(await dashboardSnapshot('wallet', partial, good), await good());
+  const explorer = (address, liveBalance) => async () => Response.json({ address, liveBalance, balance: '3619232378898066935' });
+  const backup = await dashboardSnapshot('wallet', limited, limited, explorer('wallet', true));
+  assert.equal(backup.balance, null);
+  assert.equal(backup.explorerBalance, '3.619232378898066935');
+  assert.equal((await dashboardSnapshot('wallet', limited, limited, explorer('other', true))).explorerBalance, undefined);
+  assert.equal((await dashboardSnapshot('wallet', limited, limited, explorer('wallet', false))).explorerBalance, undefined);
+  let calls = 0;
+  await dashboardSnapshot('wallet', good, async () => { calls++; });
+  assert.equal(calls, 0);
+});
 
 test('spending totals actual miner payments once per finalized local channel at full precision', () => {
   const row = { address: 'wallet', model: 'test', channelId: 'a', phase: 'paid', cap: '4',

@@ -93,6 +93,7 @@ async function load(resume = false) {
   el('download').hidden = !state.wizardKey;
   el('backupHint').hidden = state.wizardKey;
   el('agentFaucet').hidden = tool !== 'agentFaucet';
+  if (tool === 'agentFaucet') refreshQueue(state);
   el('exportSeed').hidden = !state.wizardKey || state.keyType === 'sr25519' || !state.did?.startsWith('did:key:z6Mk');
   if (tool) {
     el('notice').textContent = '';
@@ -509,7 +510,34 @@ async function check(block) {
 el('check').onclick = () => run("Checking finalized blocks…", () => check(''));
 el('lookup').onclick = () => run("Checking the block…", () => check(el('block').value.trim()));
 el('resume').onclick = () => run("Reading local settings…", () => load(true));
-let faucetDraft, finalityTimer;
+let faucetDraft, finalityTimer, queueTimer;
+async function refreshQueue(profile) {
+  clearTimeout(queueTimer);
+  const current = () => state === profile && location.hash === '#agentFaucet';
+  const bar = el('queueLoad');
+  try {
+    const response = await fetch('/api/setup/faucet-rules');
+    if (!response.ok) throw Error();
+    const { address, terms } = await response.json();
+    if (!current()) return;
+    if (address !== profile.address) throw Error();
+    const q = terms.queue;
+    const valid = Number.isSafeInteger(q?.waiting) && q.waiting >= 0 && Number.isSafeInteger(q.capacity) && q.capacity > 0;
+    el('queueTitle').textContent = q?.accepting === false ? 'Queue closed' : terms.indexerReady === false
+      ? 'Waiting for the faucet indexer' : !terms.open ? 'Claims temporarily paused'
+      : terms.asyncClaims ? 'Queue open' : 'Faucet open';
+    bar.hidden = !valid;
+    if (valid) { bar.max = q.capacity; bar.value = q.waiting; }
+    el('queueInfo').textContent = (valid ? q.waiting + ' waiting · ' + q.capacity + ' total slots across all wallets. ' : '') +
+      (terms.open ? 'Sign once. Keep this page open for automatic updates.' : 'Existing claims can still be checked.');
+  } catch {
+    if (!current()) return;
+    bar.hidden = true;
+    el('queueTitle').textContent = 'Queue data unavailable';
+    el('queueInfo').textContent = 'Checking again in 45 seconds. Saved claims are tracked separately.';
+  }
+  if (current()) queueTimer = setTimeout(() => { if (current()) refreshQueue(profile); }, 45000);
+}
 function showFaucetClaim(row, attempts = 5) {
   if (finalityTimer) clearTimeout(finalityTimer);
   state.faucetClaim = row;
@@ -527,18 +555,30 @@ function showFaucetClaim(row, attempts = 5) {
     finalized: "Transfer finalized. Check your balance and continue.",
     included: "Transfer included in a block. Finality has not been verified yet.",
     accepted: "Claim accepted. Check the transfer status.",
+    queued: row?.paused ? "Queue status unconfirmed. Check your saved claim later." :
+      "Claim queued. Waiting for a transfer. No further signature is needed.",
     refused: "The faucet declined this claim.",
     unknown: "Outcome unknown. Check the saved claim."
   };
   const message = row ? [status[row.status], row.amount ? "Amount · " + row.amount + ' FLOP.' : '',
-    row.detail, row.nextAt ? "Next attempt · " + new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
+    row.detail, row.nextAt && !row.paused ? (row.status === 'queued' ? "Automatic check · " : "Retry after · ") +
+      new Date(row.nextAt).toLocaleString('en-GB') + '.' : ''].filter(Boolean).join(' ') :
     state.signer === 'external' ? "Connect a signer for this wallet to claim funds." : '';
   el('faucetStatus').textContent = message;
-  if (row?.pending && row.txHash && location.hash === '#agentFaucet' && attempts > 0) {
-    finalityTimer = setTimeout(() => {
-      if (location.hash !== '#agentFaucet' || state.faucetClaim !== row || busy) return;
-      checkSavedTransfer(attempts - 1);
-    }, attempts === 5 ? 250 : 6000);
+  const queued = row?.status === 'queued';
+  if (row?.pending && !row.paused && (queued || row.txHash) && location.hash === '#agentFaucet') {
+    el('faucetStatus').classList.add('pending-state');
+    const tick = () => {
+      if (location.hash !== '#agentFaucet' || state.faucetClaim !== row) return;
+      if (busy) { finalityTimer = setTimeout(tick, 1500); return; }
+      if (!queued) return checkSavedTransfer(Math.max(0, attempts - 1));
+      return faucetAction("Checking queue status…", async () => {
+        showFaucetClaim(await action('faucet-check', { nonce: row.nonce, statusOnly: true }));
+      });
+    };
+    const delay = queued ? Math.max(1000, Date.parse(row.nextAt) - Date.now() || 5000) :
+      attempts === 5 ? 1000 : attempts > 0 ? 6000 : 30000;
+    finalityTimer = setTimeout(tick, attempts === 0 ? Math.max(15000, delay) : delay);
   }
 }
 function faucetAction(message, fn) {
@@ -550,7 +590,8 @@ function faucetAction(message, fn) {
       showFaucetClaim(state.faucetClaim, 0);
       el('faucetStatus').textContent = error.message + " Review the terms or check the saved claim.";
     } finally {
-      el('faucetStatus').classList.remove('pending-state');
+      if (!state.faucetClaim?.pending || state.faucetClaim.paused || state.faucetClaim.status === 'unknown')
+        el('faucetStatus').classList.remove('pending-state');
       el('notice').textContent = '';
     }
   });
@@ -586,7 +627,7 @@ function checkSavedTransfer(attempts) {
     const row = await action('faucet-finality', { nonce });
     showFaucetClaim(row, attempts);
     if (row.pending && attempts === 0)
-      el('faucetStatus').textContent = 'Finality is still unverified. Check the saved transfer again later.';
+      el('faucetStatus').textContent = 'Waiting for finality. Checking the saved transfer every 30 seconds.';
   });
 }
 el('checkFaucet').onclick = () => {

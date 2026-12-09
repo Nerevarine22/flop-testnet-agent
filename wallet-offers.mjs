@@ -1,6 +1,6 @@
 import { decodeAddress } from '@polkadot/util-crypto';
 import { capRaw, Refusal } from './gateway.mjs';
-import { profile } from './chain.mjs';
+import { profile, formatRaw } from './chain.mjs';
 import { computeChannel } from '@flop-labs/sdk';
 import { describeFailure } from './wallet-guard.mjs';
 
@@ -13,7 +13,7 @@ export function eligibleRoutes(routes, models, address, cap, now = Date.now()) {
   for (const route of routes) {
     if (!route || !/^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(route.miner) ||
         !hash.test(route.enclaveKey) || !Number.isSafeInteger(route.expiresAt) || route.expiresAt <= now ||
-        !/^\d{1,39}$/.test(route.minEscrowRaw) || BigInt(route.minEscrowRaw) > cap) continue;
+        !/^\d{1,39}$/.test(route.minEscrowRaw) || (cap != null && BigInt(route.minEscrowRaw) > cap)) continue;
     try {
       const account = decodeAddress(route.miner);
       if (account.length !== 32 || payer.equals(account)) continue;
@@ -23,6 +23,7 @@ export function eligibleRoutes(routes, models, address, cap, now = Date.now()) {
     if (!price || !hash.test(model.model_hash) || !hash.test(model.decode_policy_hash)) continue;
     candidates.push({ miner: route.miner, model: route.model, endpoint: relay + '/miner-session/' + route.miner,
       enclave: route.enclaveKey, minimum: route.minEscrowRaw, modelHash: model.model_hash,
+      promptRate: price.gn_per_prompt_token, replyRate: price.gn_per_completion_token,
       precision: model.precision, registryModel: model.registry_model, registryVersion: model.registry_version,
       backendModelName: model.backend_model_name, policy: model.decode_policy_hash,
       validUntil: Math.min(route.expiresAt, Date.parse(price.expires_at)) });
@@ -43,7 +44,7 @@ export async function walletRoutes(address, cap, miner) {
     read(relay + '/miner-relay' + (miner ? '?miner=' + encodeURIComponent(miner) : '')),
     read(profile.gateway + '/v1/models')
   ]);
-  return eligibleRoutes(routes, models, address, capRaw(cap));
+  return eligibleRoutes(routes, models, address, cap == null ? null : capRaw(cap));
 }
 
 export function historyFor(route, rows) {
@@ -75,7 +76,7 @@ async function minerRows(miner) {
 export async function rankMiners(routes, read = minerRows) {
   if (!routes.length) return [];
   const results = new Map();
-  const queue = [...new Set(routes.map(r => r.miner))].slice(0, 24);
+  const queue = [...new Set(routes.map(r => r.miner))];
   await Promise.all(Array.from({ length: 5 }, async () => {
     while (queue.length) {
       const miner = queue.shift();
@@ -93,27 +94,79 @@ async function rankedRoutes(address, cap) {
   return rankMiners(await walletRoutes(address, cap));
 }
 
+// Wallet inputs support nine decimals. Always round up to cover the signed minimum.
+export function escrowText(raw) {
+  return formatRaw(((raw + 999999999n) / 1000000000n) * 1000000000n);
+}
+
+function units(value) {
+  if (typeof value !== 'string' || !/^\d+(\.\d{1,18})?$/.test(value))
+    throw new Refusal('Cannot verify the payout amount. Check Funding before spending.');
+  const [whole, fraction = ''] = value.split('.');
+  return BigInt(whole + fraction.padEnd(18, '0'));
+}
+
+export function starterTarget(address, grant, rules, payments, orders = []) {
+  if (!grant || String(grant.amount) !== String(rules.first)) return null;
+  if (!grant.confirmedAt || !rules.minimumSpend || !Array.isArray(payments) ||
+      orders.some(r => r.phase === 'paid' && !payments.some(p => p.txHash === r.evidence?.txHash && p.channelId === r.channelId)))
+    throw new Refusal('Check the original grant and payment history in Funding before another purchase.');
+  const minimum = units(rules.minimumSpend);
+  let paid = 0n, uncertain = false;
+  for (const p of payments) {
+    if (!p.miner || p.miner === address || !units(p.amount)) continue;
+    if (p.settledAt > grant.confirmedAt) paid += units(p.amount);
+    else if (!p.settledAt || !grant.submittedAt || p.settledAt >= grant.submittedAt) uncertain = true;
+  }
+  if (paid >= minimum) return null;
+  if (uncertain) throw new Refusal('Payment timing is uncertain. Check Funding before another purchase.');
+  return { minimum: rules.minimumSpend, paid: formatRaw(paid), remaining: formatRaw(minimum - paid),
+    grantTx: grant.txHash, refill: rules.refill };
+}
+
 export async function findWalletOffer(input, address, preview, discover = rankedRoutes) {
-  const { prompt, cap, maxTokens = 512 } = input;
+  const { prompt, maxTokens = 512 } = input;
+  const cap = input.cap === '' || input.cap == null ? null : input.cap;
+  const target = cap === null ? input.starterTarget : null;
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 ||
-      ![128, 512, 1024, 2048].includes(maxTokens) || !capRaw(cap))
+      ![128, 512, 1024, 2048].includes(maxTokens) || (cap !== null && !capRaw(cap)))
     throw new Refusal('Enter a task, a positive escrow limit and a valid output length.');
   const routes = await discover(address, cap);
   if (!routes.length) throw new Refusal('No current wallet route fits this escrow limit. Check again later.');
-  let costError, lastReason;
-  for (const route of routes.slice(0, 6)) {
+  let costError, lastReason, belowTarget = false;
+  const quotes = [];
+  const minimum = r => cap === null ? BigInt(r.minimum) : capRaw(cap);
+  // A route whose escrow alone exceeds our best live total cannot win.
+  routes.sort((a,b) => minimum(a) < minimum(b) ? -1 : minimum(a) > minimum(b) ? 1 : 0);
+  for (const route of routes) {
     if (route.validUntil <= Date.now()) continue;
-    const task = { ...route, address, prompt: prompt.trim(), cap, maxTokens };
+    if (quotes.some(q => q.task.validUntil > Date.now() && q.total < minimum(route))) break;
+    const task = { ...route, address, prompt: prompt.trim(), cap: cap ?? escrowText(minimum(route)), autoEscrow: cap === null, maxTokens };
     try {
       const details = await preview(task);
-      return { task, details };
+      if (target && (details.costs?.miner == null || units(details.costs.miner) < units(target.remaining))) {
+        belowTarget = true;
+        continue;
+      }
+      if (task.autoEscrow && details.escrow != null) task.cap = details.escrow;
+      const fee = BigInt(details.feeRaw ?? details.feeCeiling ?? capRaw(details.fee));
+      if (fee < 0n || !capRaw(task.cap) || capRaw(task.cap) < minimum(route)) continue;
+      quotes.push({ task, details, total: capRaw(task.cap) + fee });
     } catch (error) {
       if (error instanceof computeChannel.FeeMultiplierExceededError) throw new Refusal(describeFailure(error));
       if (error instanceof Refusal) lastReason = error.message;
       if (error instanceof Refusal && typeof error.openingFee === 'bigint' &&
-          (!costError || error.openingFee < costError.openingFee)) costError = error;
+          (!costError || (error.total ?? error.openingFee) < (costError.total ?? costError.openingFee))) costError = error;
     }
   }
+  const live = quotes.filter(q => q.task.validUntil > Date.now()).sort((a,b) =>
+    a.total === b.total ? (b.task.history?.score ?? 0) - (a.task.history?.score ?? 0) : a.total < b.total ? -1 : 1);
+  if (live.length) {
+    const { task, details } = live[0];
+    return { task: { ...task, starterTarget: target }, details };
+  }
+  if (belowTarget) throw new Refusal('No affordable verified offer pays the miner at least ' +
+    target.remaining + ' FLOP for this task. No funds were locked. Check Funding or review a smaller payment under Advanced.');
   if (costError) throw costError;
   if (lastReason) throw new Refusal(lastReason);
   throw new Refusal('No ready miner with a verified signed offer matched your limit. No funds were reserved. Try again later.');

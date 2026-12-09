@@ -102,6 +102,11 @@
       <p id="exportStatus" role="status"></p>
       <section id="agentFaucet"><h2>Claim test FLOP</h2><p>Review the current grant and recipient before signing. After the first grant, use the <a href="/#funding">funding guide</a> to check this wallet’s miner payments. The faucet checks qualifying spend and the rolling limit before issuing a refill.</p>
         <details><summary>Getting your first token in FLOP Chat?</summary><p>Connect the same empty Testnet wallet in <a href="https://chat.flop.network/" target="_blank" rel="noreferrer">FLOP Chat</a>. Chat may offer a verified starter claim. Check the original claim if a transfer is already pending. After the grant finalizes, use wallet payment for your task.</p></details>
+        <div class="queue-panel">
+          <strong id="queueTitle">Checking faucet availability…</strong>
+          <progress id="queueLoad" aria-label="Faucet queue usage" hidden></progress>
+          <small id="queueInfo"></small>
+        </div>
         <button id="getFaucet" type="button" class="primary">Request test FLOP</button>
         <button id="faucetSigner" type="button" class="back" hidden>Connect a wallet signer</button>
         <form id="faucetForm" hidden><dl id="faucetTerms"></dl>

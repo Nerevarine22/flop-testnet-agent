@@ -12,7 +12,8 @@ import { createOrders } from './direct-orders.mjs';
 import { feeSnapshot } from './direct-network.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 import { createFaucetClaims, faucetRules } from './faucet-claims.mjs';
-import { agentSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
+import { dashboardSnapshot, indexedMinerSpending, minerSpending } from './agent-profile.mjs';
+import { starterTarget } from './wallet-offers.mjs';
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '4173' } } });
 const port = Number(values.port);
@@ -20,8 +21,17 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid lo
 if (existsSync('.env')) process.loadEnvFile('.env');
 let { address, did } = selectedWallet();
 const wizard = createWizard();
-const orders = createOrders('data');
 const faucetClaims = createFaucetClaims('data');
+const orders = createOrders('data', { async targetFor(address) {
+  const claim = faucetClaims.current(address);
+  if (claim?.pending) throw new Refusal('Check the pending faucet claim before another purchase.');
+  const grant = claim?.lastGrant ?? (claim?.status === 'finalized' ? claim : null);
+  if (!grant) return null;
+  const rules = await faucetRules();
+  if (String(grant.amount) !== String(rules.first)) return null;
+  const { payments } = await indexedMinerSpending(address);
+  return starterTarget(address, grant, rules, payments, orders.list());
+} });
 const savedBroker = existsSync('data/broker.json') ? JSON.parse(readFileSync('data/broker.json', 'utf8')) : null;
 const key = savedBroker ? savedBroker.key : process.env.FLOP_API_KEY;
 const origin = savedBroker ? savedBroker.origin : process.env.FLOP_KEY_ORIGIN || '';
@@ -184,7 +194,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/agent/network') {
       const { address } = selectedWallet();
       if (!address) return json(409, { error: 'Connect a wallet in Agent setup.' });
-      return json(200, await agentSnapshot(address));
+      return json(200, await dashboardSnapshot(address));
     }
     if (req.method === 'GET' && req.url === '/api/agent/payments') {
       const { address } = selectedWallet();

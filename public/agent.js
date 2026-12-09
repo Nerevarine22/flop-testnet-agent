@@ -1,6 +1,7 @@
 const field = id => document.getElementById(id);
 const explorer = 'https://testnet.flopscan.io/';
 let lastIndexed = null;
+let lastSnapshot = null;
 const element = (tag, text) => {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -47,9 +48,12 @@ function renderPayments(local, state) {
   if (!count) field('agentPayments').append(element('li', indexed ? 'No finalized miner payouts indexed for this wallet.' : 'No confirmed payments recorded in this profile.'));
 }
 
-function renderNetwork({ profiles, balance, vouchers, block }) {
-  field('agentBalance').textContent = balance ? balance.available + ' FLOP' : 'Unavailable';
-  field('agentReserved').textContent = balance ? balance.reserved + ' FLOP reserved' : 'Balance could not be verified';
+function renderNetwork({ profiles, balance, vouchers, block, explorerBalance }) {
+  const indexed = !balance && explorerBalance != null;
+  field('balanceLabel').textContent = indexed ? 'Wallet balance · FLOPScan' : 'Available balance';
+  field('agentBalance').textContent = balance ? balance.available + ' FLOP' : indexed ? explorerBalance + ' FLOP' : 'Unavailable';
+  field('agentReserved').textContent = balance ? balance.reserved + ' FLOP reserved' : indexed
+    ? 'Spendable amount and finality unverified' : 'Balance could not be verified';
   const holdings = field('agentVouchers');
   holdings.replaceChildren();
   if (!vouchers) holdings.textContent = 'Unavailable';
@@ -85,6 +89,7 @@ async function refreshAgent() {
   try {
     const local = await read('/api/agent');
     if (lastIndexed?.address !== local.address) lastIndexed = null;
+    if (lastSnapshot?.address !== local.address) lastSnapshot = null;
     if (!local.address) {
       field('agentEmpty').hidden = false;
       status.textContent = 'No wallet connected.';
@@ -103,17 +108,26 @@ async function refreshAgent() {
       lastIndexed = result;
       renderPayments(local, 'ready');
     }).catch(() => renderPayments(local, 'unavailable'));
-    const [network] = await Promise.allSettled([read('/api/agent/network'), payments]);
-    if (network.status !== 'fulfilled') throw Error('Network snapshot unavailable');
-    const snapshot = network.value;
+    const snapshot = await read('/api/agent/network').catch(() => ({ address: local.address }));
     if (snapshot.address !== local.address) {
+      await payments;
       field('agentData').hidden = true;
       status.textContent = 'The selected wallet changed. Refresh to load its profile.';
       return;
     }
-    renderNetwork(snapshot);
-    status.textContent = [snapshot.balance, snapshot.vouchers, snapshot.profiles].includes(null)
-      ? 'Some chain data is unavailable. Refresh to check again.' : 'Balances and identities verified at the same finalized block.';
+    if (snapshot.balance) lastSnapshot = snapshot;
+    renderNetwork(snapshot.balance || snapshot.explorerBalance != null ? snapshot : lastSnapshot ?? snapshot);
+    if (snapshot.explorerBalance != null) {
+      status.textContent = 'Testnet RPC unavailable. Showing the wallet balance reported by FLOPScan.';
+    } else if (!snapshot.balance) {
+      status.textContent = lastSnapshot
+        ? 'Testnet balance refresh failed. Showing the last verified block for this wallet. Try again later.'
+        : 'Could not verify the balance via Testnet RPC. Try again later.';
+    } else {
+      status.textContent = [snapshot.vouchers, snapshot.profiles].includes(null)
+        ? 'Balance verified. Some chain data is unavailable.' : 'Balances and identities verified at the same finalized block.';
+    }
+    await payments;
   } catch {
     if (!field('agentData').hidden) renderNetwork({});
     status.textContent = 'Could not load the latest data. Refresh to try again.';

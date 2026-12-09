@@ -160,3 +160,10 @@ button:disabled { opacity: .65; }
 #refillMeter { display: block; width: 100%; height: 8px; accent-color: var(--cyan); }
 #brokerHistory { background: var(--inset); border-radius: 6px; padding: 14px; }
 @media (max-width: 800px) { .task-layout { grid-template-columns: 1fr; } }
+.queue-panel { display: grid; gap: 8px; padding: 15px; margin: 16px 0; background: var(--tint); border-radius: 5px; }
+.queue-panel progress { width: 100%; height: 7px; accent-color: var(--blue); }
+.queue-panel small { line-height: 1.5; color: #bed0e9; }
+#walletAdvanced { margin-top: 16px; }
+.cost-preview { padding: 16px; background: var(--tint); border-left: 3px solid var(--blue); overflow-wrap: anywhere; }
+.cost-preview strong { display: block; font: bold 1.5rem monospace; margin: 6px 0; }
+.cost-preview p { margin: 8px 0 0; }

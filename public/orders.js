@@ -89,9 +89,32 @@ async function run(fn) {
     el('notice').textContent = e instanceof TypeError ? "Lost connection to the local app. Reload to check the original order." : e.message;
   } finally { busy = false; el('notice').classList.remove('working'); document.querySelectorAll('#walletPanel button').forEach(b => b.disabled = false); }
 }
+let refillTarget, refillMinimum;
+function showCost(data) {
+  const costs = data.costs;
+  el('costPreview').hidden = !costs;
+  if (!costs) return;
+  el('costTotal').textContent = costs.total + ' FLOP';
+  el('costMath').textContent = data.cap + ' escrow + ' + data.fee + ' opening fee. The miner pays for cooperative settlement.';
+  let progress = 'Only finalized miner payouts count toward a refill. Check Funding for eligibility.';
+  if (refillMinimum && costs.miner != null && flopUnits(costs.miner) < flopUnits(refillMinimum))
+    progress = 'The estimated payout alone is below the ' + refillMinimum + ' FLOP spending minimum. Check previous payments in Funding.';
+  if (data.starterTarget) {
+    const t = data.starterTarget;
+    progress = 'Starter grant · ' + t.paid + ' of ' + t.minimum + ' FLOP already paid. Estimated miner payout: ' +
+      costs.miner + ' FLOP. This covers the remaining ' + t.remaining + ' FLOP if finalized. The faucet decides eligibility for ' + t.refill + ' FLOP.';
+  } else if (refillTarget?.address === data.address && costs.miner != null) {
+    const gap = refillTarget.remaining - flopUnits(costs.miner);
+    progress = refillTarget.remaining <= 0n ? 'The indexed spending minimum is already met.' :
+      gap > 0n ? 'Estimated remaining spend after settlement: ' + flopText(gap) + ' FLOP. This task alone may not unlock a refill.' :
+      'The estimated payout covers the remaining spending minimum. The faucet decides eligibility after settlement.';
+  }
+  el('costProgress').textContent = progress;
+}
 function review(data) {
   approval = data;
   const opening = !data.channelId;
+  showCost(data);
   el('taskForm').hidden = true;
   const refund = data.operation === 'timeout';
   el('reviewHeading').textContent = opening ? 'Review wallet payment' : operations[data.operation];
@@ -105,7 +128,10 @@ function review(data) {
   el('feeConsentText').textContent = 'I approve the high network fee estimate of ' + cost +
     ' FLOP above the 0.05 FLOP safety limit. The actual fee can change before inclusion.';
   el('reviewHint').textContent = opening
-    ? 'Approve one task for this miner through the FLOP relay. The escrow may be spent in full. Settlement can require additional network fees. A reply alone does not confirm payment.'
+    ? (data.costs?.refundShortfall ? 'Warning: the remaining spendable balance may not cover a timeout refund fee. ' : '') +
+      (data.costs?.timeout != null && flopUnits(data.costs.timeout) >= flopUnits(data.cap)
+        ? 'The current refund fee would cost at least as much as the escrow. ' : '') +
+      'The entire escrow can be spent. Token usage and network fees can change. A timeout refund or forced settlement needs separate approval. The forced settlement fee depends on the future receipt.'
     : refund ? 'A refund does not count as miner spend. ' + (Number(cost) >= Number(data.cap)
       ? 'Warning: the estimated fee equals or exceeds your escrow. Waiting may cost less.' : 'The network charges a separate fee.')
     : data.operation === 'forceSettle' ? 'Post the verified receipt on-chain. A separate finalization fee may apply after the challenge period.'
@@ -114,9 +140,16 @@ function review(data) {
   el('history').hidden = true;
   const pairs = [["Your wallet", data.address], ["Miner", data.miner], ["Model", data.model]];
   if (opening) {
-    pairs.push(['Task', data.prompt], ['Reply limit', data.maxTokens + ' tokens'], ['Escrow', data.cap + ' FLOP'],
+    pairs.push(['Task', data.prompt], ['Reply limit', data.maxTokens + ' tokens'], [data.autoEscrow ? 'Automatic escrow' : 'Manual escrow', data.cap + ' FLOP'],
       ['Estimated opening fee', data.fee + ' FLOP'], ['Opening fee limit', data.openingFeeLimit + ' FLOP'],
       ['Review expires', new Date(data.expires).toLocaleTimeString()]);
+    if (data.costs) {
+      const c = data.costs;
+      const amount = value => value == null ? 'Unavailable' : value + ' FLOP';
+      pairs.push(['Miner share · included', amount(c.miner)], ['Protocol share · included', amount(c.protocol)],
+        ['Spendable before opening', amount(c.spendable)], ['Estimated spendable after opening', amount(c.remaining)],
+        ['If timed out · refund fee now', amount(c.timeout)], ['If disputed · finalization fee now', amount(c.finalize)]);
+    }
     if (data.history) pairs.push(['Miner history', data.history.paid + ' of ' + data.history.completed + ' completed channels paid for this model']);
   } else pairs.push(["Channel", data.channelId], ['Escrow', data.cap + ' FLOP'], ["Estimated network fee", cost + ' FLOP']);
   facts(el('terms'), pairs);
@@ -270,8 +303,8 @@ async function refresh(id) {
 el('taskForm').onsubmit = e => {
   e.preventDefault();
   run(async () => {
-    el('notice').textContent = 'Checking miner history, signed offers, capacity and fees…';
-    const data = await action('quote', { prompt: el('wallet-prompt').value, cap: el('wallet-cap').value.trim(),
+    el('notice').textContent = 'Comparing reliable miners, signed offers and opening fees. This may take a minute. No funds are locked.';
+    const data = await action('quote', { prompt: el('wallet-prompt').value, cap: el('walletAdvanced').open ? el('wallet-cap').value.trim() : undefined,
       maxTokens: Number(el('maxTokens').value) }).finally(refreshFees);
     el('notice').textContent = 'Signed offer verified. Review the payment before sending.';
     review(data);
@@ -314,6 +347,8 @@ async function load() {
     setup.signer === 'external' ? 'Connect a signing key in Agent setup to pay for a task.' : '';
 }
 async function showFunding() {
+  refillTarget = null;
+  refillMinimum = null;
   const text = el('progressText'), meter = el('refillMeter'), hint = el('progressHint');
   meter.hidden = true;
   if (!setup.address) {
@@ -325,6 +360,7 @@ async function showFunding() {
   try {
     const [policy, indexed] = await Promise.all([get('/api/setup/faucet-rules'), get('/api/agent/payments')]);
     const minimum = policy.terms?.minimumSpend;
+    if (policy.address === setup.address && minimum) refillMinimum = minimum;
     if (policy.address !== setup.address || indexed.address !== setup.address ||
         !Array.isArray(indexed.spending?.payments) || !minimum || flopUnits(minimum) <= 0n) throw Error();
     const grant = policy.lastGrant;
@@ -335,11 +371,15 @@ async function showFunding() {
     const { spent, uncertain } = fundingProgress(setup.address, indexed.spending.payments, grant);
     const target = flopUnits(minimum);
     if (uncertain && spent < target) throw Error();
+    refillTarget = { address: setup.address, remaining: target - spent };
     text.textContent = flopText(spent) + ' / ' + minimum + ' FLOP';
     meter.value = Math.min(100, Number(spent * 10000n / target) / 100);
     meter.hidden = false;
     hint.textContent = spent >= target
       ? 'Spending minimum reached. The faucet checks your eligibility and available funds.'
+      : grant.amount != null && String(grant.amount) === String(policy.terms.first)
+      ? 'Starter grant · Automatic pricing looks for the lowest total with at least ' + flopText(target - spent) +
+        ' FLOP going to the miner. Only finalized payouts count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and network fees do not count.'
       : 'Finalized miner payments since your last grant count toward the ' + policy.terms.refill + ' FLOP refill. Escrow and fees are excluded.';
   } catch {
     text.textContent = 'Progress unavailable';
@@ -353,7 +393,7 @@ function showMode() {
   const advanced = location.hash === '#broker';
   el('walletPanel').hidden = advanced;
   el('brokerPanel').hidden = !advanced;
-  el('taskMode').textContent = advanced ? '← Wallet payment' : 'Advanced';
+  el('taskMode').textContent = advanced ? '← Wallet payment' : 'Advanced · Broker API';
   el('taskMode').href = advanced ? '#wallet' : '#broker';
   el('taskMode').setAttribute('aria-expanded', String(advanced));
   el('taskIntro').textContent = advanced

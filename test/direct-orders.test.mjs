@@ -77,6 +77,21 @@ function fixture(t, overrides = {}) {
     inspect: async () => ({}), ...overrides };
   return { orders: createOrders(directory, deps), directory, deps };
 }
+test('starter target is server controlled and changed progress stops signing', async t => {
+  let target = { remaining: '0.5' }, unlocked = false;
+  const { orders } = fixture(t, {
+    targetFor: async () => target,
+    selectOffer: async input => ({ task: { ...task, address, autoEscrow: true, starterTarget: input.starterTarget },
+      details: { fee: '0.01', feeCeiling: '10000000000000000' } }),
+    unlock: async () => { unlocked = true; }
+  });
+  const quote = await orders.quote({ prompt: task.prompt, starterTarget: null });
+  assert.equal(quote.starterTarget.remaining, '0.5');
+  target = null;
+  await assert.rejects(orders.submit({ id: quote.id, confirm: true }), /progress changed/);
+  assert.equal(unlocked, false);
+});
+
 test('checking a previously paid order recovers voucher issuance without repeating the order', async t => {
   const { directory, deps } = fixture(t);
   const evidence = { payerMatches: true, blockHash: 'block', index: 9, txHash: 'hash', miner, voucherUnits: null };

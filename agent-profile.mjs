@@ -1,4 +1,5 @@
-import { chain, formatRaw, genesis } from './chain.mjs';
+import { ApiPromise, WsProvider } from '@polkadot/api';
+import { chain, formatRaw, genesis, profile } from './chain.mjs';
 import { profilesAt } from './registration.mjs';
 import { availableRaw } from './registration-flow.mjs';
 import { decodeAddress, encodeAddress } from '@polkadot/util-crypto';
@@ -73,6 +74,46 @@ async function voucherHoldings(view, address) {
     const account = await view.query.assets.account(instrument, address);
     return { instrument, units: account.isSome ? account.unwrap().balance.toString() : '0' };
   }));
+}
+
+// Keep dashboard reads independent of the HTTP RPC quota used by other pages.
+async function socketSnapshot(address) {
+  const provider = new WsProvider(profile.rpc, false, {}, 12000);
+  let timer;
+  try {
+    await provider.connect();
+    const read = async () => {
+      const api = await ApiPromise.create({ provider, noInitWarn: true, throwOnConnect: true });
+      if (api.genesisHash.toHex() !== genesis) throw Error('Unexpected genesis');
+      return agentSnapshot(address, async () => api);
+    };
+    return await Promise.race([read(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Testnet read timed out')), 16000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    await provider.disconnect();
+  }
+}
+
+export async function dashboardSnapshot(address, primary = socketSnapshot, fallback = agentSnapshot, fetchAccount = fetch) {
+  const first = await primary(address).catch(() => null);
+  if (first?.balance) return first;
+  // Never combine fields from different finalized blocks.
+  const second = await fallback(address).catch(() => null);
+  if (second?.balance) return second;
+  const partial = first ?? second ?? { address, block: null, balance: null, profiles: null, vouchers: null };
+  // The explorer reports a balance without a finalized block or spendability breakdown.
+  try {
+    const response = await fetchAccount('https://testnet.flopscan.io/api/accounts/' + encodeURIComponent(address),
+      { redirect: 'error', signal: AbortSignal.timeout(5500) });
+    if (!response.ok) return partial;
+    const account = await response.json();
+    if (account.address === address && account.liveBalance === true &&
+        typeof account.balance === 'string' && /^\d{1,39}$/.test(account.balance))
+      return { ...partial, explorerBalance: formatRaw(account.balance) };
+  } catch { /* Preserve any independently verified fields. */ }
+  return partial;
 }
 
 export async function agentSnapshot(address, connect = chain) {

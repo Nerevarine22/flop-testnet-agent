@@ -12,6 +12,7 @@ test('wallet spending waits for the index and keeps local-only totals out of the
     return fields.get(id);
   }
   let address = 'wallet-a';
+  let balance = { available: '3.61', reserved: '0' };
   let result = Promise.withResolvers();
   const json = value => ({ ok: true, json: async () => value });
   const local = { total: '0', payments: [] };
@@ -19,25 +20,30 @@ test('wallet spending waits for the index and keeps local-only totals out of the
   const fetch = async path => {
     if (path === '/api/agent') return json({ address, spending: local });
     if (path === '/api/agent/payments') return result.promise;
-    return json({ address, profiles: [], vouchers: [], balance: null });
+    return json({ address, profiles: [], vouchers: [], balance });
   };
   const start = runInNewContext(readFileSync(new URL('../public/agent.js', import.meta.url), 'utf8'), {
     document: { createElement: node, getElementById: field }, AbortSignal, fetch
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(field('agentSpent').textContent, '…');
+  assert.equal(field('agentBalance').textContent, '3.61 FLOP');
   result.resolve(json({ address, spending: indexed }));
   await start;
   assert.equal(field('agentSpent').textContent, '1.7 FLOP');
   assert.match(field('agentCount').textContent, /2 finalized payments/);
 
   result = { promise: Promise.resolve({ ok: false }) };
+  balance = null;
   await field('reloadAgent').onclick();
+  assert.equal(field('agentBalance').textContent, '3.61 FLOP');
+  assert.match(field('agentStatus').textContent, /last verified block/);
   assert.equal(field('agentSpent').textContent, '1.7 FLOP');
   assert.match(field('agentCount').textContent, /Last verified/);
 
   address = 'wallet-b';
   await field('reloadAgent').onclick();
+  assert.equal(field('agentBalance').textContent, 'Unavailable');
   assert.equal(field('agentSpent').textContent, 'Unavailable');
   result = { promise: Promise.resolve(json({ address, spending: local })) };
   await field('reloadAgent').onclick();

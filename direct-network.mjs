@@ -5,7 +5,7 @@ import { chain, formatRaw, genesis, profile, verifyPayment } from './chain.mjs';
 import { capRaw, Refusal } from './gateway.mjs';
 import { minerDirectory } from './miner-directory.mjs';
 
-import { walletRoutes, rankMiners } from './wallet-offers.mjs';
+import { walletRoutes, rankMiners, escrowText } from './wallet-offers.mjs';
 import { guardedRuntime, guardEstimate, normalFee, rejectedOpening } from './wallet-guard.mjs';
 // SDK 0.16.0 accepts a runtime but does not re-export its factory.
 const { createDirectSessionRuntime } = await import(new URL('./compute-channel/direct-session-chain.js', import.meta.resolve('@flop-labs/sdk')));
@@ -93,7 +93,33 @@ function options(order, api, signer) {
     maxFlop: capRaw(order.cap), maxTokens: order.maxTokens, via: 'offer', indexerUrl: 'https://mailbox.testnet.flop.network' };
 }
 
-async function terms(api, order, method, args) {
+export function taskBudget(order, base, price) {
+  if (![order.promptRate, order.replyRate].every(v => /^[1-9]\d{0,17}$/.test(String(v))))
+    throw new Refusal('No verified token rates for this model. Try another offer.');
+  // Budget one token per UTF-8 byte plus formatting overhead. The actual
+  // transcript is unavailable until inference and may have different metering.
+  const units = BigInt(Buffer.byteLength(order.prompt) + 64) * BigInt(order.promptRate) +
+    BigInt(order.maxTokens) * BigInt(order.replyRate);
+  const tariff = computeChannel.forceSettlePayable(BigInt(base), 1, units, price);
+  const minimum = BigInt(order.minimum);
+  return escrowText(tariff > minimum ? tariff : minimum);
+}
+
+async function budgetAt(view, order) {
+  const price = await computeChannel.readModelPricePerGn(view, order.modelHash);
+  return taskBudget(order, view.consts.computeChannel.basePerTurn, price);
+}
+
+export function costBreakdown(escrow, fee, available, share, timeoutFee, finalizeFee) {
+  const total = escrow + fee;
+  const miner = share != null && share >= 0n && share <= 1000n ? escrow * share / 1000n : null;
+  return { total: formatRaw(total), remaining: formatRaw(available - total), spendable: formatRaw(available),
+    miner: miner == null ? null : formatRaw(miner), protocol: miner == null ? null : formatRaw(escrow - miner),
+    timeout: timeoutFee == null ? null : formatRaw(timeoutFee), finalize: finalizeFee == null ? null : formatRaw(finalizeFee),
+    refundShortfall: timeoutFee != null && available - total < timeoutFee };
+}
+
+async function terms(api, order, method, args, preview = false) {
   const [offer, , root, policy, , escrow] = args;
   if (!['openChannelWithOffer', 'openChannelWithProfiledOffer'].includes(method) ||
       !same(offer.miner, order.miner) || hex(offer.model_hash) !== order.modelHash ||
@@ -102,6 +128,9 @@ async function terms(api, order, method, args) {
     throw new Refusal('The signed offer differs from the selected route.');
   const head = await api.rpc.chain.getFinalizedHead();
   const view = await api.at(head);
+  const budget = await budgetAt(view, order);
+  if (capRaw(order.cap) < capRaw(budget))
+    throw new Refusal('This task needs an estimated escrow of ' + budget + ' FLOP. Use automatic escrow or shorten the reply.');
   const [capacity, account, header, calibration] = await Promise.all([
     computeChannel.readMinerCapacity(api, order.miner, head), view.query.system.account(order.address),
     api.rpc.chain.getHeader(head), view.query.hwCalibration.benchmarkBurstCaps(order.miner)
@@ -126,24 +155,40 @@ async function terms(api, order, method, args) {
   if (available < escrow + feeCeiling) {
     const error = new Refusal(`Insufficient available FLOP for ${order.model}. Spendable: ${formatRaw(available > 0n ? available : 0n)} FLOP. Escrow: ${formatRaw(escrow)} FLOP. Estimated opening fee: ${formatRaw(fee)} FLOP. Fees vary. Check again later. No funds were reserved.`);
     error.openingFee = fee;
+    error.total = escrow + fee;
     throw error;
   }
   if (Date.now() >= order.validUntil) throw new Refusal('The wallet route expired. Refresh the quote.');
   const channelId = hex(computeChannel.channelIdV1(api.genesisHash.toU8a(), decodeAddress(order.address),
     decodeAddress(order.miner), offer.nonce));
-  return { fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
-    channelId, identity: [hex(root), hex(policy), order.enclave, method, args[8], offer.sla.max_duration,
+  const split = view.consts.computeChannel.inferenceFeeMinerSharePpt;
+  const share = args[8] === 1 && split != null ? BigInt(split.toString()) : null;
+  let costs;
+  if (preview) {
+    const estimate = async op => {
+      try { return BigInt((await api.tx.computeChannel[op](channelId).paymentInfo(order.address)).partialFee); }
+      catch { return null; }
+    };
+    const [timeout, finalize] = await Promise.all([estimate('timeout'), estimate('finalize')]);
+    costs = costBreakdown(escrow, fee, available, share, timeout, finalize);
+  }
+  return { costs, escrow: order.cap, fee: formatRaw(fee), feeRaw: fee.toString(), feeCeiling: feeCeiling.toString(), startBlock: height,
+    channelId, identity: [hex(root), hex(policy), order.enclave, method, args[8], share, offer.sla.max_duration,
       offer.sla.max_turns, offer.sla.reattest_every, offer.min_escrow].join('/') };
 }
 
 export async function previewDirect(order) {
   const api = await chain();
   await probe(order.endpoint);
+  if (order.autoEscrow) {
+    const view = await api.at(await api.rpc.chain.getFinalizedHead());
+    order = { ...order, cap: await budgetAt(view, order) };
+  }
   const stop = new Error('preview complete');
   let quote;
   try {
     await runDirectSession({ ...options(order, api, { address: order.address }), beforeOpen: async (method, args) => {
-      quote = await terms(api, order, method, args);
+      quote = await terms(api, order, method, args, true);
       throw stop;
     } });
   } catch (e) {

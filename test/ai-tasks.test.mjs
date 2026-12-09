@@ -12,14 +12,17 @@ async function page(pathname) {
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) {
     assert.ok(!nodes.has(id), 'Duplicate ID ' + id);
     nodes.set(id, { classList: { add() {}, remove() {} }, setAttribute() {},
-      querySelectorAll: () => [], replaceChildren() {} });
+      querySelectorAll: () => [], replaceChildren() {}, scrollIntoView() {} });
   }
   const el = id => nodes.get(id);
   const location = { pathname, hash: '' };
   let change, starts = 0;
+  const requests = [];
   const fixtures = {
     '/api/setup': { address: 'owner', signer: 'local' },
     '/api/orders': { orders: [] },
+    '/api/orders/quote': { address: 'owner', cap: '0.01', fee: '0.02', autoEscrow: true,
+      costs: { total: '0.03', miner: '0.0085', timeout: '0.015' } },
     '/api/setup/faucet-rules': { address: 'owner', lastGrant: { submittedAt: 1, confirmedAt: 2 },
       terms: { minimumSpend: '0.5', refill: 10 } },
     '/api/agent/payments': { address: 'owner', spending: { payments: [
@@ -27,15 +30,37 @@ async function page(pathname) {
     ] } }
   };
   runInNewContext(script, {
-    document: { getElementById: el, querySelectorAll: () => [] },
+    document: { getElementById: el, querySelectorAll: () => [], createElement: () => ({}) },
     location, history: { replaceState: (_, __, path) => { location.hash = new URL(path, 'http://localhost').hash; } },
     window: { addEventListener: (_, fn) => { change = fn; } },
     setInterval() {}, initializeBroker() { starts++; },
-    fetch: async path => ({ ok: Object.hasOwn(fixtures, path), json: async () => fixtures[path] })
+    fetch: async (path, options) => {
+      if (options?.body) requests.push([path, JSON.parse(options.body)]);
+      return { ok: Object.hasOwn(fixtures, path), json: async () => fixtures[path] };
+    }
   });
   await new Promise(resolve => setImmediate(resolve));
-  return { el, starts: () => starts, go(hash) { location.hash = hash; change(); } };
+  return { el, requests, starts: () => starts, go(hash) { location.hash = hash; change(); } };
 }
+
+test('cost review ignores a collapsed manual amount, shows refund risk and never submits', async () => {
+  for (const open of [false, true]) {
+    const { el, requests } = await page('/orders');
+    el('walletAdvanced').open = open;
+    el('wallet-cap').value = '0.01';
+    el('wallet-prompt').value = 'Explain finality.';
+    el('maxTokens').value = '128';
+    el('taskForm').onsubmit({ preventDefault() {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], '/api/orders/quote');
+    assert.equal(requests[0][1].cap, open ? '0.01' : undefined);
+    assert.equal(el('costTotal').textContent, '0.03 FLOP');
+    assert.match(el('costProgress').textContent, /0.2415 FLOP/);
+    assert.match(el('reviewHint').textContent, /refund fee would cost/);
+    assert.equal(el('approve').hidden, false);
+  }
+});
 
 test('AI Tasks defaults to wallet progress and initializes the broker only once on demand', async () => {
   const { el, starts, go } = await page('/orders');

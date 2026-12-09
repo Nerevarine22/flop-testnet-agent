@@ -1,22 +1,44 @@
-import { spawnSync } from 'node:child_process';
+import { setTimeout as wait } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { createFaucetClaims } from './faucet-claims.mjs';
 import { selectedWallet } from './wizard-wallet.mjs';
 import { localTerminal } from './terminal.mjs';
 import { genesis, profile } from './chain.mjs';
 
 async function main() {
   const { values } = parseArgs({ options: { profile: { type: 'string' }, request: { type: 'boolean' },
-    nonce: { type: 'string' }, help: { type: 'boolean' } } });
+    nonce: { type: 'string' }, status: { type: 'boolean' }, help: { type: 'boolean' } } });
   if (values.help) {
-    console.log('npm run faucet -- [--profile DIRECTORY] [--request --nonce DECIMAL]\nDefault: show the wallet and live faucet rules. Request once only with operator approval. Reuse the same nonce to reconcile.');
+    console.log('npm run faucet -- [--profile DIRECTORY] [--status | --request --nonce DECIMAL]\nDefault: show wallet and rules. --status checks the saved claim without signing. Request once only with operator approval.');
     return;
   }
   if (values.profile) process.chdir(values.profile);
   if (existsSync('.env')) process.loadEnvFile('.env');
   const wallet = selectedWallet();
   if (!wallet.address) throw Error('Select the workspace containing your Testnet wallet with --profile.');
+  if (values.status && values.request) throw Error('Choose --status or --request.');
+  const claims = createFaucetClaims('data');
+  const saved = claims.current(wallet.address);
+  async function track(row) {
+    if (!row) throw Error('No saved faucet claim in this profile.');
+    const deadline = Date.now() + 120000;
+    for (;;) {
+      console.log(JSON.stringify(row));
+      if (!row.pending || row.paused) break;
+      if (row.status === 'queued') {
+        const delay = Math.max(0, Date.parse(row.nextAt) - Date.now() || 0);
+        if (Date.now() + delay >= deadline) break;
+        await wait(delay);
+        row = await claims.check({ nonce: row.nonce, statusOnly: true });
+      } else if (row.txHash && row.amount && Date.now() < deadline) {
+        row = await claims.finality({ nonce: row.nonce });
+        if (row.pending) await wait(10000);
+      } else break;
+    }
+    if (row.status !== 'finalized') process.exitCode = 1;
+  }
+  if (values.status) return track(saved);
   if (values.request && !/^(0|[1-9]\d{0,18})$/.test(values.nonce || '')) throw Error('Provide a saved decimal nonce for this request (1–19 digits).');
   const read = async path => {
     const response = await fetch(profile.faucet + path, { redirect: 'error', signal: AbortSignal.timeout(10000) });
@@ -29,18 +51,21 @@ async function main() {
       limits.faucet?.agent?.claimPath !== '/v1/testnet/agent-claims') throw Error('Faucet identity or claim route unavailable. No claim submitted.');
   console.log(JSON.stringify({ status: limits.faucet.status, rules: limits.faucet.agent }, null, 2));
   if (!values.request) return;
-  if (limits.faucet.status !== 'open' || limits.signingHeld || limits.stale) throw Error('Faucet is unavailable. No claim submitted.');
+  if (saved?.pending || saved?.nonce === values.nonce) {
+    if (saved.nonce !== values.nonce) throw Error('A claim is pending. Use --status.');
+    if (saved.status === 'unknown' && !saved.txHash) return track(await claims.check({ nonce: saved.nonce }));
+    return track(saved);
+  }
   if (!wallet.keyfile) throw Error('This wallet needs an encrypted local signer.');
+  const draft = await claims.preview(values.nonce);
+  if (draft.previous) return track(draft.previous);
   let password = process.env.FLOP_KEYSTORE_PASSWORD;
   if (!password) {
     const terminal = localTerminal();
     try { password = await terminal.secret('Unlock the selected wallet locally: '); } finally { terminal.close(); }
   }
-  const cli = fileURLToPath(import.meta.resolve('@flop-labs/cli/dist/cli.js'));
-  const result = spawnSync(process.execPath, [cli, '--network', 'testnet', '--keystore', wallet.keyfile,
-    '--password-env', 'FLOP_KEYSTORE_PASSWORD', 'faucet', 'request', wallet.address, '--nonce', values.nonce, '--json'],
-    { stdio: 'inherit', shell: false, env: { ...process.env, FLOP_KEYSTORE_PASSWORD: password } });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  const row = await claims.submit({ address: wallet.address, nonce: values.nonce, confirm: true, password });
+  password = undefined;
+  return track(row);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

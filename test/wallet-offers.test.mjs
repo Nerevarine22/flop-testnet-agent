@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { computeChannel } from '@flop-labs/sdk';
-import { eligibleRoutes, findWalletOffer, rankMiners } from '../wallet-offers.mjs';
+import { eligibleRoutes, findWalletOffer, rankMiners, starterTarget } from '../wallet-offers.mjs';
 import { Refusal } from '../gateway.mjs';
+import { costBreakdown, taskBudget } from '../direct-network.mjs';
 
 const account = n => encodeAddress(new Uint8Array(32).fill(n));
 const payer = account(1), miner = account(2), hash = '0x' + 'ab'.repeat(32);
@@ -11,6 +12,59 @@ const route = { miner, enclaveKey: hash, model: 'test', minEscrowRaw: '5', expir
 const model = { id: 'test', 'x-flop': { model_hash: hash, decode_policy_hash: hash,
   price_sources: [miner, payer].map(miner_address => ({ miner_address, expires_at: new Date(1800).toISOString() })) } };
 const input = { prompt: ' Explain finality. ', cap: '0.5', endpoint: 'https://example.org', miner: payer };
+
+test('starter progress uses finalized independent payments after the grant, with full precision', () => {
+  const grant = { amount: 1, submittedAt: 100, confirmedAt: 150, txHash: hash };
+  const terms = { first: 1, refill: 10, minimumSpend: '0.5' };
+  const paid = { miner, amount: '0.200000000000000001', settledAt: 151 };
+  const target = payments => starterTarget(payer, grant, terms, payments);
+  assert.equal(target([]).remaining, '0.5');
+  assert.equal(target([paid, { ...paid, miner: payer }, { ...paid, settledAt: 99 }]).remaining, '0.299999999999999999');
+  assert.equal(target([paid, { ...paid, amount: '0.3' }]), null);
+  assert.equal(starterTarget(payer, { ...grant, amount: 10 }, terms, []), null);
+  assert.throws(() => target([{ ...paid, settledAt: 130 }]), /uncertain/);
+  assert.throws(() => starterTarget(payer, grant, terms, [], [{ phase: 'paid' }]), /history/);
+});
+
+test('starter selection filters by net payout, then minimizes total without inflating a cheap offer', async () => {
+  const routes = ['0.01', '0.5', '0.6', '0.61'].map((amount, i) => ({
+    miner: i, minimum: String(BigInt(amount.split('.')[1].padEnd(18, '0'))), validUntil: Date.now() + 60000
+  }));
+  const preview = async task => ({ fee: task.miner === 2 ? '0.04' : '0.01',
+    costs: { miner: ['0.0085', '0.425', '0.51', '0.5185'][task.miner] } });
+  const first = { prompt: input.prompt, starterTarget: { remaining: '0.5' } };
+  const result = await findWalletOffer(first, payer, preview, async () => routes);
+  assert.equal(result.task.cap, '0.61');
+  assert.equal(result.details.costs.miner, '0.5185');
+  await assert.rejects(findWalletOffer(first, payer, preview, async () => routes.slice(0, 2)), /at least 0.5/);
+  const regular = await findWalletOffer({ prompt: input.prompt }, payer, preview, async () => routes);
+  assert.equal(regular.task.cap, '0.01');
+});
+
+test('automatic pricing compares total cost beyond the first six, skips expired offers and breaks ties by history', async () => {
+  const routes = Array.from({ length: 9 }, (_, i) => ({ miner: i, history: { score: i / 10 },
+    minimum: i < 6 ? '10000000000000000' : '20000000000000000', validUntil: Date.now() + 60000 }));
+  routes[8].validUntil = 0;
+  const { task } = await findWalletOffer({ prompt: 'Explain finality.' }, payer, async t => {
+    assert.ok(t.autoEscrow);
+    return { feeRaw: t.miner < 6 ? '30000000000000000' : '10000000000000000' };
+  }, async () => routes);
+  assert.equal(task.miner, 7);
+  assert.equal(task.cap, '0.02');
+  const manual = await findWalletOffer(input, payer, async () => ({ feeRaw: '100' }), async () => routes);
+  assert.equal(manual.task.cap, '0.5');
+  assert.equal(manual.task.autoEscrow, false);
+});
+
+test('budget rounds up, accounts for model rates and does not double count the payout split', () => {
+  const task = { prompt: 'Hi', maxTokens: 128, promptRate: '1', replyRate: '2', minimum: '1' };
+  assert.equal(taskBudget(task, 1n, 1000000000n), '0.000000323');
+  assert.equal(taskBudget({ ...task, minimum: '10000000000000001' }, 1n, 1n), '0.010000001');
+  const unit = 10n ** 16n;
+  assert.deepEqual(costBreakdown(60n * unit, 3n * unit, 99n * unit, 850n, 40n * unit, null),
+    { total: '0.63', remaining: '0.36', spendable: '0.99', miner: '0.51', protocol: '0.09',
+      timeout: '0.4', finalize: null, refundShortfall: true });
+});
 
 test('rank independent paid outcomes for the same miner and model, fail closed on poor or missing history', async () => {
   const routes = [miner, account(3), account(4)].map(miner => ({ miner, modelHash: hash }));

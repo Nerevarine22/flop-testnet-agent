@@ -15,7 +15,7 @@
   <div class="intro"><h1 id="pageTitle">AI Tasks</h1>
     <p id="taskIntro">Pay from your Testnet wallet. We’ll find a miner and verify the offer before you sign.</p>
   </div>
-  <a id="taskMode" href="#broker" aria-controls="brokerPanel" aria-expanded="false">Advanced</a>
+  <a id="taskMode" href="#broker" aria-controls="brokerPanel" aria-expanded="false">Advanced · Broker API</a>
 </header>
 <section id="walletPanel" aria-label="Wallet payment">
 <div class="task-layout">
@@ -38,19 +38,28 @@
   <small id="exampleHint" role="status">Choose a starting point or write your own task below.</small>
   <label for="wallet-prompt">Your task</label>
   <textarea id="wallet-prompt" rows="5" maxlength="8000" placeholder="Describe your task or ask a question…" required></textarea>
-  <label for="wallet-cap">Session escrow, FLOP</label>
-  <input id="wallet-cap" inputmode="decimal" required placeholder="Enter a limit">
-  <small>The network locks this amount. The full escrow may be spent. Keep enough for opening and settlement fees.</small>
   <label for="maxTokens">Maximum reply length</label>
   <select id="maxTokens"><option>128</option><option selected>512</option><option>1024</option><option>2048</option></select>
-  <p>Free discovery checks signed offers and FLOPScan history. We require at least 5 completed channels for the model and 80% paid in the miner’s last 100 channels.</p>
+  <details id="walletAdvanced">
+    <summary>Advanced · Manual escrow</summary>
+    <label for="wallet-cap">Session escrow, FLOP</label>
+    <input id="wallet-cap" inputmode="decimal" placeholder="Automatic" autocomplete="off">
+    <small>A manual amount overrides the starter payout target and may be spent in full. Leave blank or close Advanced to use automatic pricing.</small>
+  </details>
+  <p>We compare escrow plus the opening fee across verified offers. Each miner needs at least 5 completed channels for the model and at least 80% paid in the sampled history.</p>
   <small>Your task stays local until you approve sending it through the FLOP Chat relay.</small>
-  <button class="primary">Find a miner and review cost</button>
+  <button class="primary">Find lowest cost and review</button>
 
 </form>
 <p id="notice" role="status">Loading wallet orders…</p>
   <form class="guide panel" id="approve" hidden>
     <h2 id="reviewHeading">Finalize settlement</h2>
+    <div class="cost-preview" id="costPreview" hidden>
+      <small>Estimated total · standard settlement</small>
+      <strong id="costTotal"></strong>
+      <span id="costMath"></span>
+      <p id="costProgress"></p>
+    </div>
     <dl id="terms"></dl>
     <p id="reviewHint"></p>
     <label id="refundConfirm" hidden><input type="checkbox" id="refundConsent"> Request the escrow refund and pay its separate network fee.</label>

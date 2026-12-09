@@ -6,6 +6,7 @@ import { decodeAddress } from '@polkadot/util-crypto';
 import { chain, formatRaw, genesis, profile } from './chain.mjs';
 import { Refusal } from './gateway.mjs';
 import { selectedWallet, signingPair } from './wizard-wallet.mjs';
+import { queueRequest } from './faucet-queue.mjs';
 
 export async function faucetRules() {
   const read = async path => {
@@ -18,7 +19,12 @@ export async function faucetRules() {
   if (chain.network !== 'testnet' || chain.genesisHash !== genesis || limits.network !== 'testnet' ||
       limits.claimService?.genesisHash !== genesis || agent?.claimPath !== '/v1/testnet/agent-claims')
     throw new Refusal("The faucet could not confirm FLOP Testnet.");
-  return { open: limits.faucet.status === 'open' && !limits.signingHeld && !limits.stale,
+  const queue = agent.queue;
+  const indexerReady = limits.claimService.indexerReady !== false;
+  return { open: limits.faucet.status === 'open' && !limits.signingHeld && !limits.stale &&
+      indexerReady && queue?.accepting !== false,
+    asyncClaims: chain.asyncClaims === true, indexerReady,
+    queue: queue && { waiting: queue.waiting, capacity: queue.capacity, accepting: queue.accepting },
     status: limits.faucet.status, signer: limits.faucet.signer, first: agent.grantFlop, refill: agent.refillFlop, cooldown: agent.cooldownSeconds,
     minimumSpend: !limits.stale && agent.rolloverRequiresSpend === true && typeof agent.minimumRefillSpendFlop === 'string' &&
       /^\d+(\.\d{1,18})?$/.test(agent.minimumRefillSpendFlop) ? agent.minimumRefillSpendFlop : null };
@@ -56,9 +62,9 @@ export async function finalizedGrant({ txHash, address, amount }, signer, connec
   return { blockHash, confirmedAt };
 }
 
-const pending = row => row && ['unknown', 'included', 'accepted'].includes(row.status);
+const pending = row => row && ['unknown', 'queued', 'included', 'accepted'].includes(row.status);
 export function createFaucetClaims(directory, { wallet = selectedWallet, unlock = signingPair,
-  rules = faucetRules, claim = claimTestnetAgentFunds, verify = finalizedGrant } = {}) {
+  rules = faucetRules, claim = claimTestnetAgentFunds, verify = finalizedGrant, request = fetch } = {}) {
   const file = join(directory, 'faucet-claim.json');
   let approval;
   function record(address) {
@@ -75,16 +81,35 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
   }
   function summary(row) {
     if (!row) return null;
-    const { signature, ...info } = row;
+    const { signature, receipt, ...info } = row;
     return { ...info, pending: Boolean(pending(row)) };
   }
+  let inFlight;
   async function send(row, checking) {
-    const result = await claim(row.address, { endpoint: profile.faucet, nonce: row.nonce, sign(message) {
+    if (inFlight) return inFlight;
+    inFlight = exchange(row, checking);
+    try { return await inFlight; } finally { inFlight = undefined; }
+  }
+  async function exchange(row, checking) {
+    const result = row.asyncClaims ? await queueRequest(row, request) :
+      await claim(row.address, { endpoint: profile.faucet, nonce: row.nonce, sign(message) {
       if (!Buffer.from(message).equals(Buffer.from(d10AgentClaimMessage(row.address, row.nonce))))
         throw new Error('Unexpected claim payload');
       return row.signature;
     } });
-    if (checking && (!result.success || (row.txHash && result.txHash !== row.txHash))) {
+    const latest = record(wallet().address);
+    if (!latest || latest.nonce !== row.nonce || latest.address !== row.address)
+      throw new Refusal('The saved claim changed. Refresh the page.');
+    if (!pending(latest) || latest.status !== row.status || latest.nextAt !== row.nextAt) return summary(latest);
+    if (result.receipt || (row.receipt && result.outcome === 'unknown')) {
+      const queued = { ...row, status: 'queued', receipt: result.receipt || row.receipt,
+        detail: result.detail || result.error, paused: Boolean(result.pause),
+        nextAt: new Date(Date.now() + (result.retryAfterSeconds || 15) * 1000).toISOString() };
+      delete queued.signature;
+      save(queued);
+      return summary(queued);
+    }
+    if (checking && !row.receipt && (!result.success || (row.txHash && result.txHash !== row.txHash))) {
       return { ...summary(row), detail: result.reason || result.error || "Status is still unconfirmed." };
     }
     const status = result.success ? (result.transferStatus || 'accepted') : result.outcome === 'refused' ? 'refused' : 'unknown';
@@ -95,20 +120,24 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     // Late reconciliation can widen this interval. Never treat the nonce as a timestamp.
     if (status === 'finalized') updated.lastGrant = { txHash: result.txHash, amount: result.amount,
       submittedAt: row.submittedAt ?? null, confirmedAt: Date.now() };
+    delete updated.receipt;
+    delete updated.paused;
     if (!pending(updated)) delete updated.signature;
     save(updated);
     return summary(updated);
   }
   return {
     current(address) { return address ? summary(record(address)) : null; },
-    async preview() {
+    async preview(savedNonce) {
       const w = wallet();
       if (!w.address) throw new Refusal("Connect a wallet first.");
       const row = record(w.address);
       if (pending(row)) return { previous: summary(row) };
       const terms = await rules();
-      if (!terms.open) throw new Refusal("The faucet is not issuing tokens. Current status: " + terms.status);
-      const nonce = String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
+      if (terms.queue?.accepting === false) throw new Refusal('The faucet queue is closed. Try again later.');
+      if (terms.indexerReady === false) throw new Refusal('The faucet indexer is not ready. Try again later.');
+      if (!terms.open) throw new Refusal("The faucet is not issuing tokens. Try again later.");
+      const nonce = savedNonce ?? String(Math.max(Date.now(), Number(row?.nonce || 0) + 1));
       approval = { address: w.address, nonce, expires: Date.now() + 120000, terms };
       return { address: w.address, nonce, terms };
     },
@@ -121,7 +150,8 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
         throw new Refusal("Refresh the faucet terms before signing.");
       approval = undefined;
       const current = await rules();
-      if (!current.open || JSON.stringify(current) !== JSON.stringify(draft.terms)) throw new Refusal("Faucet terms changed. Review them again.");
+      const agreed = ({ queue, ...terms }) => JSON.stringify(terms);
+      if (!current.open || agreed(current) !== agreed(draft.terms)) throw new Refusal("Faucet terms changed. Review them again.");
       const pair = await unlock(w, input.password);
       let request;
       try {
@@ -129,8 +159,9 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
         const signature = pair.sign(Buffer.from(d10AgentClaimMessage(w.address, draft.nonce)));
         const lastGrant = row?.lastGrant ?? (row?.status === 'finalized' ? { txHash: row.txHash, amount: row.amount } : null);
         request = { address: w.address, nonce: draft.nonce, signature: '0x' + Buffer.from(signature).toString('hex'),
-          status: 'unknown', submittedAt: Date.now(), faucetSigner: current.signer, lastGrant };
+          status: 'unknown', asyncClaims: current.asyncClaims, submittedAt: Date.now(), faucetSigner: current.signer, lastGrant };
       } finally { pair.lock(); }
+      if (pending(record(w.address)) || wallet().address !== w.address) throw new Refusal('Refresh the saved claim.');
       save(request);
       return send(request, false);
     },
@@ -156,6 +187,8 @@ export function createFaucetClaims(directory, { wallet = selectedWallet, unlock 
     async check(input) {
       const row = record(wallet().address);
       if (!row || row.nonce !== input.nonce) throw new Refusal("Refresh the page to check the saved claim.");
+      if (row.asyncClaims && (row.txHash || Date.parse(row.nextAt) > Date.now())) return summary(row);
+      if (input.statusOnly && !row.receipt) return summary(row);
       return pending(row) ? send(row, true) : summary(row);
     }
   };

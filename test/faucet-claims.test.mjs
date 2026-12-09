@@ -9,6 +9,66 @@ import { createFaucetClaims, finalizedGrant } from '../faucet-claims.mjs';
 
 const publicKey = new Uint8Array(32).fill(11), address = encodeAddress(publicKey);
 const terms = { open: true, status: 'open', first: 1, refill: 10, cooldown: 86400 };
+test('async claim survives restart, honors Retry-After and never resubmits during polling', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1750000000000 });
+  const dir = mkdtempSync(join(tmpdir(), 'flop-queue-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const receipt = '0x' + '12'.repeat(16), txHash = '0x' + '13'.repeat(32);
+  let signs = 0, posts = 0, polls = 0, waiting = 0;
+  const deps = { wallet: () => ({ address }), rules: async () => ({ ...terms, asyncClaims: true,
+    signer: 'faucet', queue: { waiting: ++waiting, accepting: true } }),
+    unlock: async () => ({ publicKey, lock() {}, sign() { signs++; return new Uint8Array(64); } }),
+    request: async (url, init) => {
+      assert.equal(init.redirect, 'error');
+      if (init.method === 'POST') {
+        posts++;
+        const body = JSON.parse(init.body);
+        assert.equal(body.address, address);
+        assert.equal(body.async, true);
+        assert.equal(body.nonce, draft.nonce);
+        return Response.json({ success: false, status: 'pending', receipt }, { status: 202, headers: { 'Retry-After': '4' } });
+      }
+      assert.equal(url, 'https://faucet.flop.network/v1/testnet/agent-claims/status');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.Authorization, 'Bearer ' + receipt);
+      assert.equal(init.body, undefined);
+      polls++;
+      if (polls === 1) return Response.json({ queue: 'busy' }, { status: 503, headers: { 'Retry-After': '3' } });
+      return Response.json({ success: true, status: 'included', txHash, amount: 1 });
+    }, verify: async () => ({ confirmedAt: Date.now(), blockHash: 'block' }) };
+  const service = createFaucetClaims(dir, deps);
+  const draft = await service.preview();
+  const queued = await service.submit({ ...draft, confirm: true });
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.pending, true);
+  assert.doesNotMatch(JSON.stringify(queued), /receipt|signature|1212121212/);
+  const resumed = createFaucetClaims(dir, deps);
+  assert.equal((await resumed.preview()).previous.status, 'queued');
+  const check = () => resumed.check({ nonce: draft.nonce, statusOnly: true });
+  await check();
+  assert.equal(polls, 0);
+  t.mock.timers.tick(4000);
+  assert.match((await check()).detail, /busy/);
+  t.mock.timers.tick(3000);
+  assert.equal((await check()).status, 'included');
+  assert.equal((await check()).txHash, txHash);
+  assert.equal((await resumed.finality(draft)).status, 'finalized');
+  assert.doesNotMatch(readFileSync(join(dir, 'faucet-claim.json'), 'utf8'), /receipt|signature/);
+  assert.deepEqual([signs, posts, polls], [1, 1, 2]);
+});
+
+test('changed receipt or unavailable status cannot trigger another submission', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'flop-pending-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'faucet-claim.json');
+  const receipt = '0x' + '12'.repeat(16);
+  writeFileSync(file, JSON.stringify({ address, receipt, nonce: '123', asyncClaims: true, status: 'queued' }));
+  const service = createFaucetClaims(dir, { wallet: () => ({ address }), request: async () =>
+    Response.json({ success: false, status: 'pending', receipt: '0x' + 'aa'.repeat(16) }, { status: 202 }) });
+  const result = await service.check({ nonce: '123', statusOnly: true });
+  assert.ok(result.pending && result.paused);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).receipt, receipt);
+});
 test('a saved included grant uses the exact finalized batch transfer without sending a claim', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'flop-finality-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

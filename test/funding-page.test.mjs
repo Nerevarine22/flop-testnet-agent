@@ -7,6 +7,41 @@ const script = readFileSync(new URL('../public/funding-progress.js', import.meta
 const payment = { miner: 'independent-miner', amount: '0.25', settledAt: 301, txHash: '0x' + 'a'.repeat(64) };
 const confirmed = { submittedAt: 100, confirmedAt: 200 };
 
+test('opening the faucet resumes only saved status checks through finality', async () => {
+  const nodes = new Map(), timers = new Map(), actions = [];
+  function element(id) {
+    if (!nodes.has(id)) nodes.set(id, { classList: { add() {}, remove() {}, toggle() {} }, reset() {} });
+    return nodes.get(id);
+  }
+  const claim = { nonce: '123', pending: true, status: 'queued', nextAt: new Date(0).toISOString() };
+  const replies = {
+    '/api/setup': { address: 'wallet', signer: 'local', faucetClaim: claim },
+    '/api/setup/faucet-rules': { address: 'wallet', terms: { open: true, asyncClaims: true, queue: { waiting: 23, capacity: 2800 } } },
+    '/api/setup/faucet-check': { ...claim, status: 'included', txHash: 'tx', amount: 1 },
+    '/api/setup/faucet-finality': { status: 'finalized', amount: 1, txHash: 'tx', pending: false }
+  };
+  await runInNewContext(script, {
+    location: { hash: '#agentFaucet' }, window: { addEventListener() {} },
+    document: { getElementById: element, querySelector: element, querySelectorAll: () => [] },
+    setTimeout(fn, delay) { timers.set(delay, fn); return delay; }, clearTimeout(key) { timers.delete(key); },
+    fetch: async (path, options) => {
+      if (options?.body) actions.push([path, JSON.parse(options.body)]);
+      return { ok: true, json: async () => replies[path] };
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('queueLoad').value, 23);
+  assert.match(element('faucetStatus').textContent, /queued/);
+  assert.equal(element('getFaucet').hidden, true);
+  await timers.get(1000)();
+  assert.match(element('faucetStatus').textContent, /included/);
+  await timers.get(1000)();
+  assert.match(element('faucetStatus').textContent, /finalized/);
+  assert.equal(element('afterGrant').hidden, false);
+  assert.deepEqual(actions, [['/api/setup/faucet-check', { nonce: '123', statusOnly: true }],
+    ['/api/setup/faucet-finality', { nonce: '123' }]]);
+});
+
 async function openFunding({ balance = '1', orders = [], payments = [], indexedWallet = 'wallet',
   lastGrant = confirmed, minimumSpend = '0.5', pending = false, registeredFunds = false, faucetClaim } = {}) {
   const nodes = new Map();

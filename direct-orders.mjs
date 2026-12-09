@@ -12,7 +12,7 @@ import { feeCheck, normalFee, describeFailure } from './wallet-guard.mjs';
 const finished = row => ['paid', 'closed', 'failed', 'rejected'].includes(row.phase);
 export function createOrders(directory, {
   selectOffer = findWalletOffer, wallet = selectedWallet, unlock = signingPair, preview = previewDirect, perform = performDirect,
-  inspect = checkDirect, finalize = finalizeDirect, verify = verifyPayment
+  inspect = checkDirect, finalize = finalizeDirect, verify = verifyPayment, targetFor = async () => null
 } = {}) {
   const file = join(directory, 'direct-orders.json');
   let rows = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
@@ -80,13 +80,14 @@ export function createOrders(directory, {
     async quote(input) {
       const address = wallet().address;
       if (!address) throw new Refusal("Connect a wallet in Agent setup first.");
-      const quote = await selectOffer(input, address, preview);
+      const starterTarget = input.cap == null || input.cap === '' ? await targetFor(address) : null;
+      const quote = await selectOffer({ ...input, starterTarget }, address, preview);
       const { details } = quote;
       for (const [id, q] of drafts) if (q.expires < Date.now()) drafts.delete(id);
       if (drafts.size >= 30) drafts.delete(drafts.keys().next().value);
       const id = randomUUID(), expires = Math.min(quote.task.validUntil ?? Infinity, Date.now() + 120000);
       drafts.set(id, { ...quote.task, ...details, id, expires });
-      return { ...quote.task, id, expires, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling),
+      return { ...quote.task, id, expires, costs: details.costs, fee: details.fee, openingFeeLimit: formatRaw(details.feeCeiling),
         reviewedFee: details.feeCeiling, highFee: BigInt(details.feeCeiling) > normalFee };
     },
     async submit(input) {
@@ -97,6 +98,8 @@ export function createOrders(directory, {
       const q = drafts.get(input.id);
       if (!q || q.address !== w.address || q.expires <= Date.now()) throw new Refusal("Offer expired. Request a new estimate.");
       feeCheck(q.feeCeiling, input);
+      if (q.autoEscrow && JSON.stringify(await targetFor(w.address)) !== JSON.stringify(q.starterTarget))
+        throw new Refusal('Faucet progress changed. Review a fresh quote before signing.');
       if (rows.some(r => r.address === w.address && (!finished(r) || running.has(r.id))))
         throw new Refusal("Check the outcome of the previous order first.");
       const pair = await pairFor(w, input);
